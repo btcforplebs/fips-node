@@ -1,0 +1,95 @@
+package com.havenapp.fipsnode.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.havenapp.fipsnode.FipsNative
+import com.havenapp.fipsnode.FipsVpnService
+import com.havenapp.fipsnode.NodeStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/** Status of the node, polled once a second while the screen is up. */
+@Composable
+fun rememberNodeStatus(): NodeStatus {
+    var status by remember { mutableStateOf(NodeStatus.STOPPED) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            status = withContext(Dispatchers.IO) {
+                val s = FipsNative.statusJson()
+                val peers = if (s.contains("\"running\":true")) FipsNative.control("show_peers", null, 1000) else null
+                NodeStatus.parse(s, peers)
+            }
+            delay(1000)
+        }
+    }
+    return status
+}
+
+/** One big switch: on = you have FIPS. */
+@Composable
+fun HomeScreen(onToggle: (Boolean) -> Unit, onAdvanced: () -> Unit) {
+    val state by FipsVpnService.state.collectAsState()
+    val error by FipsVpnService.error.collectAsState()
+    val status = rememberNodeStatus()
+    val on = state != FipsVpnService.State.OFF
+
+    Column(
+        Modifier.fillMaxSize().systemBarsPadding().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("FIPS Node", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = FipsColors.textPrimary)
+        Text("beta", color = FipsColors.gold, fontSize = 14.sp)
+        Spacer(Modifier.weight(1f))
+        Switch(
+            checked = on,
+            onCheckedChange = onToggle,
+            enabled = state != FipsVpnService.State.STARTING,
+            modifier = Modifier.scale(2.4f).testTag("fips-switch"),
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = FipsColors.green,
+                checkedThumbColor = FipsColors.textPrimary,
+                uncheckedTrackColor = FipsColors.panel,
+                uncheckedBorderColor = FipsColors.border,
+            ),
+        )
+        Spacer(Modifier.height(40.dp))
+        Text(
+            when (state) {
+                FipsVpnService.State.ON -> "You have FIPS"
+                FipsVpnService.State.STARTING -> "Starting…"
+                FipsVpnService.State.OFF -> "Off"
+            },
+            fontSize = 22.sp,
+            color = if (state == FipsVpnService.State.ON) FipsColors.green else FipsColors.textSecondary,
+        )
+        error?.let { Text(it, color = FipsColors.red, modifier = Modifier.padding(top = 8.dp)) }
+        Spacer(Modifier.weight(1f))
+        StatusPanel(status)
+        Spacer(Modifier.height(16.dp))
+        TextButton(onClick = onAdvanced) { Text("Advanced", color = FipsColors.gold) }
+    }
+}
+
+@Composable
+fun StatusPanel(s: NodeStatus) {
+    Panel {
+        if (!s.running) {
+            Text("Node not running", color = FipsColors.textSecondary)
+            return@Panel
+        }
+        Row2("Node", s.npub?.let(NodeStatus::short) ?: "—", mono = true)
+        Row2("Address", s.address ?: "—", mono = true)
+        Row2("Peers", s.peers?.toString() ?: "—")
+        Row2("Up", "${s.uptimeS / 60} min ${s.uptimeS % 60} s")
+        Row2("Packets", "${s.packetsToMesh} out · ${s.packetsFromMesh} in")
+    }
+}

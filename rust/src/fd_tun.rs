@@ -214,23 +214,46 @@ mod tests {
         assert!(got, "A's TUN packet never came out of B's TUN");
     }
 
-    /// The Kotlin app's DEFAULT_YAML (what the switch starts with before the
-    /// user saves a config) is valid and starts a node. Run with the port
-    /// freed and Nostr off, so the test needs no network.
+    /// The Kotlin app's starter config (`NodeConfig.STARTER_YAML`), rebuilt
+    /// from the Kotlin source: the `|`-margin lines, with the relay list
+    /// substituted as Kotlin would.
+    pub(crate) fn kotlin_starter_yaml() -> String {
+        const KT: &str = include_str!("../../android/app/src/main/java/com/havenapp/fipsnode/config/NodeConfig.kt");
+        let relays_at = KT.find("STARTER_RELAYS = listOf(").expect("STARTER_RELAYS") + "STARTER_RELAYS = listOf(".len();
+        let relays: Vec<&str> = KT[relays_at..KT[relays_at..].find(')').unwrap() + relays_at]
+            .split(',')
+            .map(|r| r.trim().trim_matches('"'))
+            .collect();
+        let list = relays.iter().map(|r| format!("\"{r}\"")).collect::<Vec<_>>().join(", ");
+        let start = KT.find("STARTER_YAML: String = \"\"\"").expect("STARTER_YAML");
+        let body = &KT[start..];
+        let body = &body[body.find('\n').unwrap() + 1..body.find("\"\"\".trimMargin()").unwrap()];
+        let mut out = String::new();
+        for line in body.lines() {
+            let Some(rest) = line.trim_start().strip_prefix('|') else { continue };
+            out.push_str(&rest.replace("${STARTER_RELAYS.joinToString(\", \") { \"\\\"$it\\\"\" }}", &list));
+            out.push('\n');
+        }
+        out
+    }
+
+    /// The starter config is valid, has a transport, passes the app rules,
+    /// and starts a node (port freed and Nostr off, so the test needs no
+    /// network). An empty config does not start: that is why it exists.
     #[test]
-    fn the_apps_default_config_starts() {
-        const KT: &str = include_str!("../../android/app/src/main/java/com/havenapp/fipsnode/NodeConfigStore.kt");
-        let start = KT.find("DEFAULT_YAML = \"\"\"").expect("DEFAULT_YAML in NodeConfigStore.kt") + "DEFAULT_YAML = \"\"\"".len();
-        let yaml = &KT[start..start + KT[start..].find("\"\"\"").unwrap()];
-        fipsnode::config::parse(yaml).expect("the app's default config is valid");
+    fn the_apps_starter_config_starts() {
+        let yaml = kotlin_starter_yaml();
+        assert!(yaml.contains("policy: open\n") && yaml.contains("\"0.0.0.0:0\"") && yaml.contains("wss://relay.primal.net"), "{yaml}");
+        assert!(!yaml.contains("${"), "unsubstituted Kotlin template: {yaml}");
+        assert_eq!(crate::rules::problem(&yaml), None);
+        fipsnode::config::parse(&yaml).expect("the app's starter config is valid");
         let local = yaml
-            .replace("0.0.0.0:2121", &format!("127.0.0.1:{}", free_port()))
+            .replace("0.0.0.0:0", "127.0.0.1:0")
             .replace("      enabled: true\n", "      enabled: false\n")
             .replace("    advertise_on_nostr: true\n", "    advertise_on_nostr: false\n");
         assert_ne!(local, yaml);
         let (_ours, theirs) = fake_tun();
-        FdNode::start(&fipsnode::generate_nsec(), &local, theirs).expect("the app's default config starts");
-        // And the empty config is what failed on the emulator: no transport.
+        FdNode::start(&fipsnode::generate_nsec(), &local, theirs).expect("the app's starter config starts");
         let (_ours, theirs) = fake_tun();
         let e = FdNode::start(&fipsnode::generate_nsec(), "", theirs).err().expect("empty config has no transport");
         assert!(format!("{e:#}").contains("transport"), "{e:#}");

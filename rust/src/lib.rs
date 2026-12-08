@@ -6,6 +6,7 @@
 //! first run. It is never a Nostr account key.
 
 pub mod fd_tun;
+pub mod rules;
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -92,7 +93,9 @@ pub extern "system" fn Java_com_havenapp_fipsnode_FipsNative_address(mut env: JN
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_havenapp_fipsnode_FipsNative_validateConfig(mut env: JNIEnv, _: JClass, yaml: JString) -> jstring {
     let yaml = get(&mut env, &yaml).unwrap_or_default();
-    let v = guarded(Some("internal error".into()), move || fipsnode::config::parse(&yaml).err().map(|e| format!("{e:#}")));
+    let v = guarded(Some("internal error".into()), move || {
+        rules::problem(&yaml).or_else(|| fipsnode::config::parse(&yaml).err().map(|e| format!("{e:#}")))
+    });
     put(&mut env, v)
 }
 
@@ -118,6 +121,12 @@ pub extern "system" fn Java_com_havenapp_fipsnode_FipsNative_start(
                 unsafe { libc::close(fd) };
             }
             return Some("already running".into());
+        }
+        if let Some(p) = rules::problem(&yaml) {
+            if fd >= 0 {
+                unsafe { libc::close(fd) };
+            }
+            return Some(p);
         }
         match FdNode::start(&nsec, &yaml, fd) {
             Ok(n) => {

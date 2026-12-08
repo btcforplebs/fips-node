@@ -13,6 +13,7 @@ import android.net.Network
 import android.net.VpnService
 import android.os.Build
 import android.system.OsConstants
+import com.havenapp.fipsnode.config.NodeConfig
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,8 +46,10 @@ class FipsVpnService : VpnService() {
         _error.value = null
         worker = Thread({
             val err = try {
-                val nsec = MeshKeyStore.forApp(filesDir).loadOrCreate()
-                val yaml = NodeConfigStore(filesDir).load()
+                AppFiles.migrateLegacyKey(this)
+                val nsec = AppFiles.keyStore(this).loadOrGenerate().nsec
+                val yaml = AppFiles.configStore(this).load()
+                NodeConfig.problem(yaml)?.let { error(it) }
                 val address = FipsNative.address(nsec) ?: error("bad mesh key")
                 val pfd = Builder()
                     .setSession("FIPS Node")

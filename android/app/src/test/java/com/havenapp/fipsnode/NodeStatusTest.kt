@@ -5,7 +5,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.nio.file.Files
 
 class NodeStatusTest {
     @Test fun running() {
@@ -39,17 +38,4 @@ class NodeStatusTest {
         assertEquals("npub1short", NodeStatus.short("npub1short"))
     }
 
-    @Test fun configSavesOnlyWhatValidates() {
-        val d = Files.createTempDirectory("cfg").toFile()
-        val store = NodeConfigStore(d)
-        assertEquals(NodeConfigStore.DEFAULT_YAML, store.load())
-        assertEquals("bad", store.save("x: [", validate = { "bad" }))
-        assertEquals(NodeConfigStore.DEFAULT_YAML, store.load())
-        assertNull(store.save("node: {}\n", validate = { null }))
-        assertEquals("node: {}\n", store.load())
-    }
-
-    @Test fun defaultConfigHasATransport() {
-        assertTrue(NodeConfigStore.DEFAULT_YAML.contains("transports:\n  udp:"))
-    }
 }

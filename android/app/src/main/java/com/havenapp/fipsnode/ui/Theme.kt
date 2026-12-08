@@ -1,4 +1,4 @@
-package com.havenapp.fipsnode
+package com.havenapp.fipsnode.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme

@@ -15,11 +15,19 @@ publish it.
   upstream jmcorgan/fips master `a1ad22cd4` + 2 patches). The VpnService
   hands its TUN fd to Rust, and Rust reads and writes it, so no packet
   crosses JNI.
-- `android/`: the app (Kotlin, Compose). `FipsVpnService` (VPN for
-  `fd00::/8` only, the app left out of its own VPN, IPv4 left alone),
-  `MeshKeyStore` (silent key, app-private file, a damaged key is an error
-  and never a new key), `NodeConfigStore` (YAML, with a default UDP
-  transport), and `MainActivity` (switch screen, status panel, Advanced).
+- `android/`: the app (Kotlin, Compose).
+  - `FipsVpnService`: a VPN for `fd00::/8` only. The app is left out of
+    its own VPN, and IPv4 is left alone.
+  - `key/`: the node key, wrapped by an Android Keystore AES-GCM key and
+    kept in no-backup storage. A failed read is an error and never a new
+    key. The key can be shown, imported or replaced, each behind a confirm.
+    The A1 plain-text key moves over once and keeps its npub.
+  - `config/`: the starter YAML and the rules. The rules refuse damus and
+    nos.lol and any nsec in the YAML. Rust enforces the same rules again at
+    start (`rust/src/rules.rs`).
+  - `ui/`: one screen per file.
+  - Most of `key/`, `config/` and the node key screen come from Tidy's
+    duplicate (`fips-node-android-tidy` c2f8da8), with Tidy's tests.
 - Colors are fips.network with gray panels. They are the same tokens as
   Tory's `FipsNodeTheme.swift`.
 
@@ -36,6 +44,22 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 `build_rust.sh` runs `../fips-node-ios/rust/engine/fetch.sh` if the engine
 is not checked out yet. Relays are relay.primal.net + relay.btcforplebs.com
 (fipsnode's default when the YAML names none).
+
+## Peers with zero setup
+
+The starter config is leaf-only, binds UDP on a random port (never a fixed
+open port), and uses Nostr rendezvous on relay.primal.net +
+relay.btcforplebs.com with `policy: open`. The node finds the FIPS nodes
+that advertise there and connects to them by itself. There are no seed
+addresses in the app.
+
+Emulator proof (2026-12-08):
+- An upgrade over the A1 build kept npub10hfk8…lvqx29, and the plain-text
+  key file was moved into Keystore and removed.
+- Discovery saw 39 adverts and connected **2 public peers** within 3 s.
+- `ping6` from the emulator to a Mac node (`cargo run --example host_peer`,
+  the same discovery settings, nothing configured on either side): **6/6
+  replies**, about 330 ms, routed through those public peers.
 
 ## Tests
 
@@ -62,16 +86,12 @@ is not checked out yet. Relays are relay.primal.net + relay.btcforplebs.com
 
 ## What's missing
 
-- **No peers by default.** The node starts, connects to the rendezvous
-  relays and advertises itself, but has no seed peers, so on its own it
-  shows 0 peers until it gets a peer in the YAML or is found through
-  rendezvous. Which public seeds to name by default is still open.
-- **Advanced is mostly stubs.** Key import and export are disabled
-  buttons. There are no friendly settings forms yet (the iOS forms are
-  Tory's), only a raw YAML editor with Check/Save that applies at the next
+- **No friendly settings forms yet** (the iOS forms are Tory's). There is
+  only the raw YAML editor with Check/Save/Reset, which applies at the next
   start.
-- **The key is a 0600 file in app storage**, not wrapped by Android
-  Keystore yet.
+- **`policy: open` accepts any node** that advertises on our two relays.
+  Leaf-only limits what it carries for them, but upstream's `leaf_only`
+  shapes only the bloom filter (issue #216).
 - **`.fips` names do not resolve.** The engine's DNS listens on `[::1]:5354`
   inside the app, and the VPN sets no DNS server. k0sti's TUN-level DNS
   intercept is the model for doing this later.
