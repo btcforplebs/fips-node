@@ -19,11 +19,13 @@ data class NodeStatus(
     val packetsToMesh: Long = 0,
     val packetsFromMesh: Long = 0,
     val peers: Int? = null,
+    /** From the engine's own show_status (is_leaf_only), null if unknown. */
+    val helpsRoute: Boolean? = null,
 ) {
     companion object {
         val STOPPED = NodeStatus(running = false)
 
-        fun parse(statusJson: String, showPeersJson: String? = null): NodeStatus {
+        fun parse(statusJson: String, showPeersJson: String? = null, showStatusJson: String? = null): NodeStatus {
             val o = runCatching { Json.parseToJsonElement(statusJson).jsonObject }.getOrNull() ?: return STOPPED
             fun str(k: String) = o[k]?.jsonPrimitive?.contentOrNull
             fun num(k: String) = o[k]?.jsonPrimitive?.longOrNull ?: 0
@@ -36,6 +38,7 @@ data class NodeStatus(
                 packetsToMesh = num("packets_to_mesh"),
                 packetsFromMesh = num("packets_from_mesh"),
                 peers = showPeersJson?.let(::peerCount),
+                helpsRoute = showStatusJson?.let(::leafOnly)?.not(),
             )
         }
 
@@ -45,6 +48,13 @@ data class NodeStatus(
             if (o["ok"]?.jsonPrimitive?.booleanOrNull != true) return null
             val data = o["data"] as? JsonObject ?: return null
             return (data["peers"] as? JsonArray)?.size
+        }
+
+        /** is_leaf_only in a control("show_status") answer, or null if it failed. */
+        fun leafOnly(controlJson: String): Boolean? {
+            val o = runCatching { Json.parseToJsonElement(controlJson).jsonObject }.getOrNull() ?: return null
+            if (o["ok"]?.jsonPrimitive?.booleanOrNull != true) return null
+            return (o["data"] as? JsonObject)?.get("is_leaf_only")?.jsonPrimitive?.booleanOrNull
         }
 
         /** "npub1abcd…wxyz" for a narrow screen. */

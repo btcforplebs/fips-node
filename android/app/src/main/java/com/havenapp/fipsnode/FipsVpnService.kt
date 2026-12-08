@@ -14,6 +14,7 @@ import android.net.VpnService
 import android.os.Build
 import android.system.OsConstants
 import com.havenapp.fipsnode.config.NodeConfig
+import com.havenapp.fipsnode.config.NodeSettings
 import com.havenapp.fipsnode.key.LegacyKeyMigration
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,7 +70,7 @@ class FipsVpnService : VpnService() {
                     .allowFamily(OsConstants.AF_INET)
                     .establish() ?: error("VPN permission not granted")
                 // Rust owns the fd from here and closes it on stop.
-                FipsNative.start(nsec, yaml, pfd.detachFd())
+                FipsNative.start(nsec, yaml, pfd.detachFd(), NodeSettings(this).helpRoute)
             } catch (e: Exception) {
                 e.message ?: e.toString()
             }

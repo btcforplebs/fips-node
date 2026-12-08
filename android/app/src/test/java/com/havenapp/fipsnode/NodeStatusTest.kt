@@ -33,6 +33,14 @@ class NodeStatusTest {
         assertEquals(0, NodeStatus.peerCount("""{"ok":true,"data":{"peers":[]}}"""))
     }
 
+    @Test fun routingComesFromTheEnginesOwnLeafFlag() {
+        val st = """{"running":true}"""
+        assertEquals(true, NodeStatus.parse(st, null, """{"ok":true,"data":{"is_leaf_only":false}}""").helpsRoute)
+        assertEquals(false, NodeStatus.parse(st, null, """{"ok":true,"data":{"is_leaf_only":true}}""").helpsRoute)
+        assertNull(NodeStatus.parse(st, null, """{"ok":false,"error":"x"}""").helpsRoute)
+        assertNull(NodeStatus.parse(st).helpsRoute)
+    }
+
     @Test fun short() {
         assertEquals("npub1abcde…uvwxyz", NodeStatus.short("npub1abcdefghijklmnopqrstuvwxyz"))
         assertEquals("npub1short", NodeStatus.short("npub1short"))

@@ -26,8 +26,10 @@ fun rememberNodeStatus(): NodeStatus {
         while (true) {
             status = withContext(Dispatchers.IO) {
                 val s = FipsNative.statusJson()
-                val peers = if (s.contains("\"running\":true")) FipsNative.control("show_peers", null, 1000) else null
-                NodeStatus.parse(s, peers)
+                val running = s.contains("\"running\":true")
+                val peers = if (running) FipsNative.control("show_peers", null, 1000) else null
+                val engine = if (running) FipsNative.control("show_status", null, 1000) else null
+                NodeStatus.parse(s, peers, engine)
             }
             delay(1000)
         }
@@ -103,6 +105,7 @@ fun StatusPanel(s: NodeStatus) {
         Row2("Node", s.npub?.let(NodeStatus::short) ?: "—", mono = true)
         Row2("Address", s.address ?: "—", mono = true)
         Row2("Peers", s.peers?.toString() ?: "—")
+        Row2("Routing", when (s.helpsRoute) { true -> "Helps route for others"; false -> "Own traffic only"; null -> "—" })
         Row2("Up", "${s.uptimeS / 60} min ${s.uptimeS % 60} s")
         Row2("Packets", "${s.packetsToMesh} out · ${s.packetsFromMesh} in")
     }

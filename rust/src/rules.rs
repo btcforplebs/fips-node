@@ -4,7 +4,10 @@
 //! - on a banned relay (damus, nos.lol), judged on the PARSED relay URLs, so
 //!   a YAML escape or a percent-encoded host does not slip past a text check;
 //! - with a key inside it;
-//! - as anything but leaf-only (a phone does not route for strangers);
+//! - as anything but leaf-only in the SAVED YAML. Routing for others is the
+//!   Advanced switch "Help route for others" (A4, off by default) and only
+//!   that: [`for_start`] turns leaf_only off at start when the switch is on,
+//!   so no YAML edit can do it behind the switch's back;
 //! - with UDP on a fixed port (a fixed open port on a phone is a door anyone
 //!   can knock on; port 0 lets the OS pick a fresh one each start).
 //!
@@ -26,6 +29,39 @@ pub const BANNED_RELAY_HOSTS: [&str; 2] = ["damus.io", "nos.lol"];
 /// Why `yaml` may not run, or None. A YAML that does not parse is left to
 /// the engine's own error (the caller runs `fipsnode::config::parse` next).
 pub fn problem(yaml: &str) -> Option<String> {
+    check(yaml, false)
+}
+
+/// The YAML the node starts with: `yaml` after [`problem`], with
+/// `node.leaf_only` set false when the user turned on "Help route for
+/// others". Every other rule is checked again on the result.
+pub fn for_start(yaml: &str, help_route: bool) -> Result<String, String> {
+    if let Some(p) = problem(yaml) {
+        return Err(p);
+    }
+    if !help_route {
+        return Ok(yaml.to_string());
+    }
+    let mut v: serde_yaml::Value = serde_yaml::from_str(yaml).map_err(|e| format!("node config: {e}"))?;
+    let node = v
+        .as_mapping_mut()
+        .and_then(|m| m.get_mut("node"))
+        .and_then(|n| n.as_mapping_mut())
+        .ok_or("node config has no node section")?;
+    node.insert("leaf_only".into(), false.into());
+    let out = serde_yaml::to_string(&v).map_err(|e| format!("node config: {e}"))?;
+    if let Some(p) = check(&out, true) {
+        return Err(p);
+    }
+    match fipsnode::config::parse(&out) {
+        Ok(c) if !c.node.leaf_only => Ok(out),
+        Ok(_) => Err("could not turn on routing for others".into()),
+        Err(e) => Err(format!("{e:#}")),
+    }
+}
+
+/// [`problem`], with leaf-only required unless `routing` (the switch).
+fn check(yaml: &str, routing: bool) -> Option<String> {
     let lower = yaml.to_ascii_lowercase();
     if let Some(host) = BANNED_RELAY_HOSTS.iter().find(|h| lower.contains(*h)) {
         return Some(banned(host));
@@ -41,8 +77,8 @@ pub fn problem(yaml: &str) -> Option<String> {
             return Some(banned(b));
         }
     }
-    if !config.node.leaf_only {
-        return Some("This phone node must be leaf-only: keep node.leaf_only: true.".into());
+    if !routing && !config.node.leaf_only {
+        return Some("Keep node.leaf_only: true. To route for others, use the switch under Advanced.".into());
     }
     // Nothing may publish this phone's address on relays (A3). The engine's
     // policy enum is not re-exported here, so it is read through Debug; the
@@ -176,8 +212,8 @@ mod tests {
 
     #[test]
     fn leaf_only_is_required() {
-        assert!(problem(&OK.replace("  leaf_only: true\n", "  leaf_only: false\n")).unwrap().contains("leaf-only"));
-        assert!(problem(&OK.replace("  leaf_only: true\n", "")).unwrap().contains("leaf-only"), "absent = upstream default false");
+        assert!(problem(&OK.replace("  leaf_only: true\n", "  leaf_only: false\n")).unwrap().contains("leaf_only: true"));
+        assert!(problem(&OK.replace("  leaf_only: true\n", "")).unwrap().contains("leaf_only: true"), "absent = upstream default false");
     }
 
     #[test]
@@ -227,6 +263,26 @@ mod tests {
         }
         assert_eq!(problem(&format!("{OK}dns:\n  enabled: false\n  bind_addr: \"::\"\n")), None);
         assert_eq!(problem(OK), None, "engine default is ::1");
+    }
+
+    #[test]
+    fn routing_for_others_only_through_the_switch() {
+        // Switch off: the saved YAML runs as written, leaf-only.
+        let off = for_start(OK, false).unwrap();
+        assert!(fipsnode::config::parse(&off).unwrap().node.leaf_only);
+        // Switch on: leaf_only goes false, and the rest of the config stays.
+        let on = for_start(OK, true).unwrap();
+        let c = fipsnode::config::parse(&on).unwrap();
+        assert!(!c.node.leaf_only, "{on}");
+        assert!(!c.node.rendezvous.nostr.advertise);
+        assert_eq!(c.transports.udp.iter().next().unwrap().1.bind_addr.as_deref(), Some("0.0.0.0:0"));
+        // A YAML edit cannot do it without the switch, with or without it on.
+        let edited = OK.replace("leaf_only: true", "leaf_only: false");
+        assert!(for_start(&edited, false).unwrap_err().contains("switch"));
+        assert!(for_start(&edited, true).unwrap_err().contains("switch"));
+        // The switch does not open anything else: the other rules still hold.
+        let open = OK.replace("advertise: false", "advertise: true");
+        assert!(for_start(&open, true).unwrap_err().contains("never posts"));
     }
 
     #[test]
