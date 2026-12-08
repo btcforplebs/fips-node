@@ -30,4 +30,12 @@ class NsdRulesTest {
         assertFalse(NsdRules.isNearbyAdvert(mapOf("npub" to npub, "v" to "1", "scope" to "fips-overlay-v1")))
         assertFalse(NsdRules.isNearbyAdvert(mapOf("npub" to npub)))
     }
+
+    @Test fun followCapMatchesWifiDirect() {
+        assertEquals(16, NsdRules.MAX_FOLLOWED)
+        assertTrue(NsdRules.roomFor(0))
+        assertTrue(NsdRules.roomFor(15))
+        assertFalse(NsdRules.roomFor(16))
+        assertFalse(NsdRules.roomFor(500))
+    }
 }

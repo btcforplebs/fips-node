@@ -75,6 +75,8 @@ class NsdLane(private val context: Context) : NearbyLane {
 
     private fun follow(s: NsdServiceInfo) {
         if (callbacks.containsKey(s.serviceName)) return
+        // Records are unauthenticated: a flood of names on the LAN must not grow memory, callbacks or dials (Tron low).
+        if (!NsdRules.roomFor(callbacks.size)) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) followLive(s) else enqueueResolve(s)
     }
 
@@ -127,6 +129,7 @@ class NsdLane(private val context: Context) : NearbyLane {
         if (!NsdRules.isNearbyAdvert(txt)) return
         val npub = NearbyAdvert.peerNpub(txt, ownNpub) ?: return
         val addr = NsdRules.pickAddress(hosts.filterIsInstance<Inet4Address>().mapNotNull { it.hostAddress }, info.port)
+        if (!seen.containsKey(name) && !NsdRules.roomFor(seen.size)) return
         seen[name] = NearbySighting(kind, npub, addr)
         publish()
     }
@@ -179,6 +182,12 @@ class NsdLane(private val context: Context) : NearbyLane {
 
 /** The NSD lane's pure rules, tested without radios. */
 object NsdRules {
+    /** At most this many service names followed at once, the same cap as Wi-Fi Direct ([WifiDirectRules.MAX_FOUND]). */
+    const val MAX_FOLLOWED = WifiDirectRules.MAX_FOUND
+
+    /** A new name may be followed while fewer than [MAX_FOLLOWED] are. A full lane ignores new names until one is lost. */
+    fun roomFor(followed: Int): Boolean = followed < MAX_FOLLOWED
+
     /**
      * The FIPS Node and Nostr Vault nearby advert (Apple NearbyLink is the same), not upstream FIPS LAN discovery (Myco and other FIPS apps also use
      * `_fips._udp`, with a `scope` key such as `fips-overlay-v1`). Joining their overlay is not what this switch
