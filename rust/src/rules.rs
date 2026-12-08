@@ -35,6 +35,20 @@ pub fn problem(yaml: &str) -> Option<String> {
     if !config.node.leaf_only {
         return Some("This phone node must be leaf-only: keep node.leaf_only: true.".into());
     }
+    // UDP is the only transport this app runs. Every other kind is refused:
+    // tcp listens on a fixed port, and the rest are not built for phones.
+    let t = &config.transports;
+    for (kind, used) in [
+        ("tcp", !t.tcp.is_empty()),
+        ("ethernet", !t.ethernet.is_empty()),
+        ("tor", !t.tor.is_empty()),
+        ("nym", !t.nym.is_empty()),
+        ("ble", !t.ble.is_empty()),
+    ] {
+        if used {
+            return Some(format!("This app only uses UDP. Remove transports.{kind} from the config."));
+        }
+    }
     for (name, udp) in config.transports.udp.iter() {
         let label = name.map_or("transports.udp".to_string(), |n| format!("transports.udp.{n}"));
         let Some(bind) = udp.bind_addr.as_deref() else {
@@ -132,6 +146,20 @@ mod tests {
     fn leaf_only_is_required() {
         assert!(problem(&OK.replace("  leaf_only: true\n", "  leaf_only: false\n")).unwrap().contains("leaf-only"));
         assert!(problem(&OK.replace("  leaf_only: true\n", "")).unwrap().contains("leaf-only"), "absent = upstream default false");
+    }
+
+    #[test]
+    fn only_udp_transports_are_allowed() {
+        // Tron's probe: a fixed-port tcp listener passed the udp-only checks.
+        let tcp = format!("{OK}  tcp:\n    bind_addr: \"0.0.0.0:2121\"\n");
+        assert!(problem(&tcp).unwrap().contains("transports.tcp"), "{:?}", problem(&tcp));
+        let tcp_no_bind = format!("{OK}  tcp:\n    mtu: 1400\n");
+        assert!(problem(&tcp_no_bind).unwrap().contains("transports.tcp"), "{:?}", problem(&tcp_no_bind));
+        let tor = format!("{OK}  tor:\n    mode: socks5\n");
+        if fipsnode::config::parse(&tor).is_ok() {
+            assert!(problem(&tor).unwrap().contains("transports.tor"), "{:?}", problem(&tor));
+        }
+        assert_eq!(problem(OK), None);
     }
 
     #[test]
