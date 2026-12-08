@@ -97,6 +97,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             v6.includedRoutes = [NEIPv6Route(destinationAddress: "fd00::", networkPrefixLength: 8)]
             settings.ipv6Settings = v6
             settings.mtu = NSNumber(value: mtu)
+            // .fips names (Tidy, tidy/dns 6bd4b57): the node answers DNS for
+            // the "fips" domain only, inside the tunnel; absent when dns is off.
+            if let server = st["dns_server"] as? String {
+                let dns = NEDNSSettings(servers: [server])
+                dns.matchDomains = ["fips"]
+                dns.matchDomainsNoSearch = true
+                settings.dnsSettings = dns
+            }
             self.setTunnelNetworkSettings(settings) { err in
                 if let err {
                     FipsNodeStop()
