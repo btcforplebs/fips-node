@@ -19,13 +19,21 @@ struct FipsNodeApp: App {
 @MainActor
 @Observable
 final class AppModel {
+    /// What Settings edits. Only a config that keeps ConfigRules is saved
+    /// and handed to the tunnel; otherwise `configProblem` says why.
     var yaml: String {
         didSet {
             guard yaml != oldValue else { return }
+            configProblem = ConfigRules.problem(yaml)
+            guard configProblem == nil else { return }
             NodeConfig.save(yaml)
+            savedYAML = yaml
             pushConfig()
         }
     }
+    /// The last config that kept the rules: what the node runs.
+    private(set) var savedYAML: String
+    var configProblem: String?
     /// Set when the first key couldn't be made (Keychain locked); retried on
     /// the next foreground.
     var keyProblem: String?
@@ -35,8 +43,11 @@ final class AppModel {
     @ObservationIgnored private var pushTask: Task<Void, Never>?
 
     init() {
-        yaml = NodeConfig.loadOrCreate()
-        source = TunnelSource(yaml: { [weak self] in self?.yaml ?? "" })
+        let start = NodeConfig.loadOrCreate()
+        yaml = start
+        savedYAML = start
+        configProblem = ConfigRules.problem(start)
+        source = TunnelSource(yaml: { [weak self] in self?.savedYAML ?? NodeConfig.starterYAML })
         ensureKey()
     }
 
@@ -91,7 +102,12 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .top) {
-            if let problem = app.keyProblem {
+            if let problem = app.configProblem {
+                Label("Not saved: \(problem)", systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote).foregroundStyle(FipsNodeTheme.amber)
+                    .padding(10).background(FipsNodeTheme.panel, in: RoundedRectangle(cornerRadius: 10))
+                    .padding()
+            } else if let problem = app.keyProblem {
                 Label("Node key: \(problem)", systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote).foregroundStyle(FipsNodeTheme.amber)
                     .padding(10).background(FipsNodeTheme.panel, in: RoundedRectangle(cornerRadius: 10))

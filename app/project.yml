@@ -8,6 +8,7 @@ packages:
   FipsNodeStatus: { path: ../../fips-node-status-tao }
   FipsNodeSettings: { path: ../../fips-node-settings-tory }
   FipsNodeKeys: { path: ../../fips-node-keys-tidy }
+  Yams: { url: https://github.com/jpsim/Yams.git, from: 5.1.0 }
 settings:
   base:
     DEVELOPMENT_TEAM: 525WQ48Y72
@@ -32,6 +33,7 @@ targets:
       - package: FipsNodeStatus
       - package: FipsNodeSettings
       - package: FipsNodeKeys
+      - package: Yams
       - framework: ../rust/build/ios/FipsNode.xcframework
         embed: false
     settings:
