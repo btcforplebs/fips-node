@@ -9,11 +9,18 @@ enum NodeConfig {
     static let versionKey = "fipsNode.configVersion"
     /// 2: Logen's B (08ebd49c), nothing advertised. Version 1 starters were
     /// written by the app before any run and never edited, so they are replaced.
-    static let version = 2
+    /// 3: `.fips` names on (dns.enabled: true).
+    static let version = 3
 
     static func loadOrCreate() -> String {
         let d = UserDefaults.standard
-        if d.integer(forKey: versionKey) >= version, let s = d.string(forKey: defaultsKey), !s.isEmpty { return s }
+        let saved = d.string(forKey: defaultsKey) ?? ""
+        let v = d.integer(forKey: versionKey)
+        if v >= version, !saved.isEmpty { return saved }
+        if v == 2, !saved.isEmpty, saved != starterYAMLv2 {
+            d.set(version, forKey: versionKey) // edited by the user: keep it as is
+            return saved
+        }
         save(starterYAML)
         d.set(version, forKey: versionKey)
         return starterYAML
@@ -26,6 +33,29 @@ enum NodeConfig {
     /// Advanced, with nothing advertised, so the phone's IP never goes out on
     /// relays (Logen 08ebd49c). Same as Tom's Android A3. ConfigRules keeps it so.
     static let starterYAML = """
+        node:
+          leaf_only: true
+          rendezvous:
+            nostr:
+              enabled: true
+              advertise: false
+              policy: configured_only
+              share_local_candidates: false
+              advert_relays: ["wss://relay.primal.net", "wss://relay.btcforplebs.com"]
+              dm_relays: ["wss://relay.primal.net", "wss://relay.btcforplebs.com"]
+        dns:
+          enabled: true
+        transports:
+          udp:
+            bind_addr: "0.0.0.0:0"
+            advertise_on_nostr: false
+            public: false
+        peers: []
+
+        """
+
+    /// The v2 starter (dns off), replaced by v3 when never edited.
+    static let starterYAMLv2 = """
         node:
           leaf_only: true
           rendezvous:
