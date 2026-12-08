@@ -30,6 +30,10 @@ publish it.
     stats only, no title text), Advanced, Node key. `Look.kt` holds the
     colors, `MeshBackdrop.kt` the mesh (a port of the iOS one: 30 fps cap,
     stops when off, in the background or with animations off).
+  - `nearby/` (Tara's module): "Find phones nearby", off by default.
+    `MeshTunnelService` starts `NearbyRunner` once the node is up and stops
+    it before the node stops; `NearbySwitch` sits on Home. It dials only
+    through `FipsNative.connectLocal` (Rust allows private/link-local IPv4).
   - The icon is the FIPS logo (https://fips.network/fips_logo.png) on its
     own navy, as an adaptive icon; the status bar uses a one-color mesh mark.
   - Most of `key/`, `config/` and the node key screen come from Tidy's
