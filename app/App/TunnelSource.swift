@@ -24,6 +24,7 @@ enum TunnelSourceError: LocalizedError {
 final class TunnelSource: StatusSource {
     private var manager: NETunnelProviderManager?
     private var loaded = false
+    private var lastLogged: NEVPNStatus?
     /// The node YAML the next start uses.
     private let yaml: () -> String
 
@@ -34,6 +35,14 @@ final class TunnelSource: StatusSource {
     func nodeStatusJSON() async throws -> Data {
         await loadIfNeeded()
         guard let c = manager?.connection else { return Data(#"{"running":false}"#.utf8) }
+        if c.status != lastLogged {
+            lastLogged = c.status
+            var why = ""
+            if c.status == .disconnected {
+                do { try await c.fetchLastDisconnectError() } catch { why = " last error: \(error.localizedDescription)" }
+            }
+            Probe.log("vpn status \(c.status.rawValue)\(why)")
+        }
         switch c.status {
         case .connected:
             let data = try await ask(TunnelRequest(kind: .status))
@@ -95,6 +104,7 @@ final class TunnelSource: StatusSource {
         loaded = true
         let all = (try? await NETunnelProviderManager.loadAllFromPreferences()) ?? []
         manager = all.first { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == FipsNodeShared.tunnelBundle }
+        Probe.log("vpn profiles \(all.count), ours enabled=\(manager?.isEnabled.description ?? "none") onDemand=\(manager?.isOnDemandEnabled.description ?? "-")")
     }
 
     private func configure(_ m: NETunnelProviderManager) {
