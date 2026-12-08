@@ -16,7 +16,11 @@ class NearbyEngineTest {
     }
 
     private fun engine(status: String, calls: Calls = Calls()) =
-        FipsControlEngine({ status }, { cmd, params, _ -> calls.made += cmd to params; calls.answer(cmd) })
+        FipsControlEngine(
+            { status },
+            { cmd, params, _ -> calls.made += cmd to params; calls.answer(cmd) },
+            { npub, address, _ -> calls.made += "connectLocal" to "$npub $address"; calls.answer("connectLocal") },
+        )
 
     @Test fun npubOnlyWhileRunning() {
         assertEquals(me, engine("""{"running":true,"npub":"$me"}""").meshNpub())
@@ -50,8 +54,8 @@ class NearbyEngineTest {
         val e = engine("{}", c)
         assertTrue(e.connectLocal(peer, "192.168.49.1:4242"))
         val (cmd, params) = c.made.single()
-        assertEquals("connect", cmd)
-        assertEquals("""{"npub":"$peer","address":"192.168.49.1:4242","transport":"udp"}""", params)
+        assertEquals("connectLocal", cmd)
+        assertEquals("$peer 192.168.49.1:4242", params)
         // Refused before the node is asked.
         for (bad in listOf("8.8.8.8:4242", "127.0.0.1:4242", "100.64.0.1:4242", "[fe80::1]:4242", "relay.example:4242", "192.168.49.1:0", "192.168.49.1")) {
             assertFalse(bad, e.connectLocal(peer, bad))

@@ -142,9 +142,11 @@ Bluetooth: the config rules run UDP only.
   never an IP, never an account key, and nothing goes on a relay. Dials only
   private or link-local IPv4 (`NearbyAddress`); addresses are never logged.
 - The hook is two lines in the service that runs the node:
-  `NearbyRunner(this, FipsControlEngine(FipsNative::statusJson, FipsNative::control))`,
-  `start()` once the node is up, `stop()` when it stops. It uses fipsnode's
-  `show_transports`, `show_peers` and `connect`; no Rust change. UI:
+  `NearbyRunner(this, FipsControlEngine(FipsNative::statusJson, FipsNative::control, FipsNative::connectLocal))`,
+  `start()` once the node is up, `stop()` when it stops. Reads use
+  `show_transports` and `show_peers`; dials go through Tom's
+  `FipsNative.connectLocal`, which checks the address again in Rust. UI:
   `NearbySwitch(nodeOn, colors)`.
 - Records with a `scope` TXT key (upstream LAN rendezvous overlays) are
-  skipped. Keep `node.rendezvous.lan` off: this module is the LAN advert.
+  skipped. `node.rendezvous.lan` stays off (rules.rs refuses it): this module
+  is the LAN advert. It works with leaf-only on or off ("Help route").

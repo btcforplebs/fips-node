@@ -32,7 +32,7 @@ class FipsVpnService : VpnService() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var worker: Thread? = null
     /** Find phones nearby (module :nearby). Runs with the node; does nothing while its switch is off. */
-    private val nearby by lazy { NearbyRunner(this, FipsControlEngine(FipsNative::statusJson, FipsNative::control)) }
+    private val nearby by lazy { NearbyRunner(this, FipsControlEngine(FipsNative::statusJson, FipsNative::control, FipsNative::connectLocal)) }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
