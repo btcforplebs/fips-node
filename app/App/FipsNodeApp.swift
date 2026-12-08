@@ -63,6 +63,13 @@ final class AppModel {
         }
     }
     @ObservationIgnored private var defaultsObserver: NSObjectProtocol?
+    @ObservationIgnored private var hooksRan = false
+    /// Dev launch arguments (DevHooks.swift); once per launch.
+    func runDevHooks() {
+        guard !hooksRan else { return }
+        hooksRan = true
+        DevHooks.run(app: self)
+    }
 
     /// No set-up: the node key is made silently on first run.
     func ensureKey() {
@@ -127,6 +134,7 @@ struct RootView: View {
                     .padding()
             }
         }
+        .task { app.runDevHooks() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, app.keyProblem != nil { app.ensureKey() }
         }
