@@ -16,6 +16,10 @@
 //!   `policy: open` or `advertise: true`, or a UDP transport with
 //!   `advertise_on_nostr`, `public` or `external_addr`. Peers are added by
 //!   hand under Advanced.
+//! - with the engine's LAN mDNS advert (`node.rendezvous.lan.enabled`). The
+//!   Nearby module is the only LAN advert, behind its own Home switch (off by
+//!   default); a second, YAML-driven one would announce the phone with the
+//!   switch off.
 //! - with the .fips DNS responder on anything but loopback (Tron: on a LAN
 //!   address its fixed port is reachable by anyone on the network). The
 //!   engine turns DNS on by default, bound to `::1`.
@@ -90,6 +94,9 @@ fn check(yaml: &str, routing: bool) -> Option<String> {
         // The engine default is true, so it must be written out as false.
         return Some(format!("{PRIVATE} Set node.rendezvous.nostr.advertise: false."));
     }
+    if config.node.rendezvous.lan.enabled {
+        return Some("Keep node.rendezvous.lan.enabled: false. Use \"Find phones nearby\" on Home instead.".into());
+    }
     if config.dns.enabled {
         let host = config.dns.bind_addr().trim_matches(|c| c == '[' || c == ']');
         let loopback = host.eq_ignore_ascii_case("localhost")
@@ -126,6 +133,17 @@ fn check(yaml: &str, routing: bool) -> Option<String> {
         }
     }
     None
+}
+
+/// `a.b.c.d:port` with a private (10/8, 172.16/12, 192.168/16) or
+/// link-local (169.254/16) IPv4 and a non-zero port: the only addresses
+/// `connectLocal` dials. Never public, loopback, CGNAT, IPv6 or a host name.
+/// Same rule as the Nearby module's Kotlin `NearbyAddress.isNearby`.
+pub fn nearby_v4(address: &str) -> bool {
+    match address.parse::<std::net::SocketAddrV4>() {
+        Ok(a) => a.port() != 0 && (a.ip().is_private() || a.ip().is_link_local()),
+        Err(_) => false,
+    }
 }
 
 const PRIVATE: &str = "This app never posts the phone's address on relays.";
@@ -208,6 +226,28 @@ mod tests {
         assert!(problem(&format!("{OK}# {nsec}\n")).is_some());
         assert!(problem(&format!("# {}\n{OK}", nsec.to_uppercase())).is_some());
         assert_eq!(problem(&format!("# nsec1 keys go under Advanced\n{OK}")), None);
+    }
+
+    #[test]
+    fn engine_lan_advert_is_refused() {
+        let on = OK.replace("  rendezvous:\n", "  rendezvous:\n    lan:\n      enabled: true\n");
+        assert!(problem(&on).unwrap().contains("rendezvous.lan"), "{:?}", problem(&on));
+        let off = OK.replace("  rendezvous:\n", "  rendezvous:\n    lan:\n      enabled: false\n");
+        assert_eq!(problem(&off), None);
+    }
+
+    #[test]
+    fn nearby_v4_only_local_link() {
+        for ok in ["192.168.49.1:4000", "192.168.43.7:1", "172.20.10.2:65535", "10.0.0.5:2121", "172.31.255.1:9", "169.254.3.4:80"] {
+            assert!(nearby_v4(ok), "{ok}");
+        }
+        for no in [
+            "8.8.8.8:53", "1.1.1.1:2121", "127.0.0.1:2121", "100.64.0.1:2121", "172.32.0.1:2121", "0.0.0.0:2121",
+            "192.168.1.1:0", "192.168.1.1", "[fe80::1]:2121", "[::ffff:192.168.1.1]:2121", "fd00::1", "localhost:2121",
+            "router.local:2121", "192.168.001.1:2121", "192.168.1.1:99999", " 192.168.1.1:2121", "",
+        ] {
+            assert!(!nearby_v4(no), "{no}");
+        }
     }
 
     #[test]
