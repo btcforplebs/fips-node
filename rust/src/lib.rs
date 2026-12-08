@@ -199,6 +199,46 @@ pub extern "system" fn Java_com_havenapp_fipsnode_FipsNative_control(
     put(&mut env, Some(v.to_string()))
 }
 
+/// Nearby: dial `npub` at `address` only when [`rules::nearby_v4`] says the
+/// address is on the local link (private or link-local IPv4 with a port).
+/// Same answer shape as `control`. The Nearby module calls this, never a raw
+/// `control("connect")`, so no Kotlin bug can make it dial a public address.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_havenapp_fipsnode_FipsNative_connectLocal(
+    mut env: JNIEnv,
+    _: JClass,
+    npub: JString,
+    address: JString,
+    timeout_ms: jlong,
+) -> jstring {
+    let npub = get(&mut env, &npub).unwrap_or_default();
+    let address = get(&mut env, &address).unwrap_or_default();
+    let v = guarded(serde_json::json!({"ok": false, "error": "internal error"}), move || {
+        if let Some(e) = connect_local_refusal(&npub, &address) {
+            return serde_json::json!({"ok": false, "error": e});
+        }
+        let slot = node();
+        let Some(n) = slot.as_ref() else { return serde_json::json!({"ok": false, "error": "not running"}) };
+        let params = serde_json::json!({"npub": npub, "address": address, "transport": "udp"});
+        match n.node().control("connect", params, Duration::from_millis(timeout_ms.max(0) as u64)) {
+            Ok(data) => serde_json::json!({"ok": true, "data": data}),
+            Err(e) => serde_json::json!({"ok": false, "error": format!("{e:#}")}),
+        }
+    });
+    put(&mut env, Some(v.to_string()))
+}
+
+/// Why `connectLocal` refuses, or None. Never echoes the address back.
+fn connect_local_refusal(npub: &str, address: &str) -> Option<&'static str> {
+    if !npub.starts_with("npub1") || npub.len() != 63 {
+        return Some("not an npub");
+    }
+    if !rules::nearby_v4(address) {
+        return Some("not a local-link address");
+    }
+    None
+}
+
 /// The default network changed (ConnectivityManager onAvailable / onLost /
 /// onLinkPropertiesChanged): re-check paths now.
 #[unsafe(no_mangle)]
@@ -208,4 +248,20 @@ pub extern "system" fn Java_com_havenapp_fipsnode_FipsNative_networkChanged(_env
             n.node().network_changed();
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::connect_local_refusal;
+
+    #[test]
+    fn connect_local_gate() {
+        let npub = format!("npub1{}", "q".repeat(58));
+        #[allow(non_snake_case)]
+        let NPUB = npub.as_str();
+        assert_eq!(connect_local_refusal(NPUB, "192.168.49.1:4000"), None);
+        assert_eq!(connect_local_refusal(NPUB, "8.8.8.8:2121"), Some("not a local-link address"));
+        assert_eq!(connect_local_refusal(NPUB, "100.64.1.1:2121"), Some("not a local-link address"));
+        assert_eq!(connect_local_refusal("nsec1abc", "192.168.49.1:4000"), Some("not an npub"));
+    }
 }

@@ -38,6 +38,12 @@ object FipsNative {
     /** show_* or connect: {"ok":true,"data":…} or {"ok":false,"error":…}. */
     @JvmStatic external fun control(command: String, paramsJson: String?, timeoutMs: Long): String
 
+    /**
+     * Nearby: connect to [npub] at [address] ("a.b.c.d:port") only if Rust agrees it is a private or
+     * link-local IPv4. Same answer shape as [control]. A public address gets {"ok":false}.
+     */
+    @JvmStatic external fun connectLocal(npub: String, address: String, timeoutMs: Long): String
+
     /** The default network changed. */
     @JvmStatic external fun networkChanged()
 }
