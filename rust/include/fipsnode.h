@@ -33,7 +33,7 @@ extern "C" {
 #endif
 
 // One IPv6 packet from the mesh for the phone: write it to the TUN
-// (packetFlow.writePackets). Called on the node's pump thread, one packet at
+// (packetFlow.writePackets). Called on the node's own threads, one packet at
 // a time, and must not block: while it runs the node's queue fills and the
 // node drops packets. The bytes are valid only during the call.
 typedef void (*FipsNodePacketFn)(void *ctx, const uint8_t *packet, size_t len);
@@ -52,7 +52,7 @@ void FipsNodeSetLogCallback(FipsNodeLogFn cb, void *ctx, const char *filter);
 // must stay valid until FipsNodeStop returns.
 // The config may not hold a key (node.identity.nsec is refused). The control
 // socket (node.control) is forced off; use FipsNodeControl. No system TUN is
-// created whatever tun.* says. If node.rendezvous.nostr.advert_relays or
+// created whatever tun.* says. dns.port is 0 (any free port) unless set. If node.rendezvous.nostr.advert_relays or
 // dm_relays is not set, it is set to wss://relay.primal.net and
 // wss://relay.btcforplebs.com (never upstream's damus/nos.lol defaults).
 // On a failure, *error_out (if not NULL) is set to a message for the user.
@@ -66,9 +66,16 @@ int32_t FipsNodeSendPacket(const uint8_t *packet, size_t len);
 
 // Status as JSON. Never blocks: safe on the main thread.
 // {"running":true,"npub":"npub1...","address":"fd..","mtu":1280,
+//  "dns_server":"fd00::53",
 //  "uptime_s":12,"packets_to_mesh":0,"bytes_to_mesh":0,"dropped_to_mesh":0,
 //  "rejected_to_mesh":0,"packets_from_mesh":0,"bytes_from_mesh":0}
 // Stopped: {"running":false,...}. Mid start/stop: {"running":false,"busy":true}.
+// "dns_server" is there only while .fips names resolve (dns.enabled, the
+// default). Give it to iOS as the tunnel's DNS server for the match domain
+// "fips" (NEDNSSettings, matchDomains ["fips"]): lookups then arrive in
+// FipsNodeSendPacket and are answered on the packet callback, <npub>.fips
+// with the npub's fd address and any other name with NXDOMAIN. A query is
+// never sent off the phone.
 char *FipsNodeStatusJSON(void);
 
 // Ask the node. command is "show_<name>" (show_status, show_peers,

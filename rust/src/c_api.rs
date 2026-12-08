@@ -25,7 +25,7 @@ pub type FipsNodePacketFn = Option<unsafe extern "C" fn(ctx: *mut c_void, packet
 pub type FipsNodeLogFn = Option<unsafe extern "C" fn(ctx: *mut c_void, line: *const c_char)>;
 
 /// The app's context pointer. The app promises (header) that it stays valid
-/// until `FipsNodeStop` returns and may be used from the pump thread.
+/// until `FipsNodeStop` returns and may be used from the node's own threads.
 struct Ctx(*mut c_void);
 // SAFETY: see above; we only pass it back to the app's own callback.
 unsafe impl Send for Ctx {}

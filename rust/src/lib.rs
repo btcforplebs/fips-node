@@ -12,6 +12,7 @@
 
 mod node;
 pub mod config;
+pub mod dns;
 pub mod c_api;
 mod logging;
 
@@ -28,7 +29,7 @@ use serde::Serialize;
 pub use logging::{LogSink, set_log_sink};
 
 /// Where the node's packets for the phone go: one IPv6 packet per call, on
-/// the node's pump thread. It must not block for long: while it runs, the
+/// the node's pump thread or its `.fips` resolver, never two at once. It must not block for long: while it runs, the
 /// node's queue to the app fills and the node drops (and counts) packets.
 pub type PacketSink = Box<dyn Fn(&[u8]) + Send + 'static>;
 
@@ -80,6 +81,11 @@ pub struct Status {
     /// The largest IPv6 packet the node carries: the tunnel's MTU.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mtu: Option<usize>,
+    /// The in-tunnel resolver for `.fips` names ([`dns::RESOLVER`]), present
+    /// only while names resolve: the tunnel's DNS server for the match
+    /// domain `fips`. Absent with `dns.enabled: false`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dns_server: Option<String>,
     pub uptime_s: u64,
     /// Packets from the phone into the mesh, and their bytes.
     pub packets_to_mesh: u64,
@@ -100,6 +106,7 @@ impl Status {
             npub: None,
             address: None,
             mtu: None,
+            dns_server: None,
             uptime_s: 0,
             packets_to_mesh: 0,
             bytes_to_mesh: 0,
@@ -120,6 +127,9 @@ pub struct FipsNode {
     npub: String,
     address: Ipv6Addr,
     mtu: usize,
+    /// Before the node's threads, so it stops first (see `shutdown`).
+    resolver: Option<dns::Resolver>,
+    dns_serving: bool,
     started: Instant,
     to_mesh: fips::ipv6tun::tun::TunOutboundTx,
     control: node::NodeControl,
@@ -154,12 +164,14 @@ impl FipsNode {
     pub fn start(nsec: &str, yaml: &str, sink: PacketSink) -> Result<Self> {
         let identity = Identity::from_secret_key(decode_nsec(nsec.trim()).context("not a valid nsec")?);
         let config = config::parse(yaml)?;
-        let node::Spawned { npub, address, mtu, tun, control, netmon, stop, thread } =
+        let node::Spawned { npub, address, mtu, dns: responder, tun, control, netmon, stop, thread } =
             node::spawn(identity, config, "fipsnode")?;
         let (to_mesh, from_mesh) = tun;
         let counters = Arc::new(Counters::default());
         let pump_stop = Arc::new(AtomicBool::new(false));
+        let sink: dns::SharedSink = Arc::new(std::sync::Mutex::new(sink));
         let pump = {
+            let sink = sink.clone();
             let counters = counters.clone();
             let pump_stop = pump_stop.clone();
             std::thread::Builder::new().name("fipsnode-pump".into()).spawn(move || {
@@ -168,7 +180,7 @@ impl FipsNode {
                         Ok(pkt) => {
                             counters.from_mesh.fetch_add(1, Ordering::Relaxed);
                             counters.from_mesh_bytes.fetch_add(pkt.len() as u64, Ordering::Relaxed);
-                            sink(&pkt);
+                            dns::deliver(&sink, &pkt);
                         }
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -184,11 +196,24 @@ impl FipsNode {
                 return Err(e.into());
             }
         };
-        tracing::info!(%npub, %address, mtu, "fipsnode started");
+        // `.fips` names: queries the phone sends to the in-tunnel resolver
+        // are answered here and never enter the mesh (src/dns.rs).
+        let dns_serving = dns::Resolver::serving(responder);
+        let resolver = match dns::Resolver::start(address, responder, sink) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                tracing::warn!("the .fips resolver did not start: {e}");
+                None
+            }
+        };
+        let dns_serving = dns_serving && resolver.is_some();
+        tracing::info!(%npub, %address, mtu, dns = dns_serving, "fipsnode started");
         Ok(Self {
             npub,
             address,
             mtu,
+            resolver,
+            dns_serving,
             started: Instant::now(),
             to_mesh,
             control,
@@ -219,6 +244,9 @@ impl FipsNode {
         if pkt.len() < 40 || pkt[0] >> 4 != 6 {
             self.counters.to_mesh_rejected.fetch_add(1, Ordering::Relaxed);
             return Err(SendError::NotIpv6);
+        }
+        if self.resolver.as_ref().is_some_and(|r| r.take(pkt)) {
+            return Ok(());
         }
         match self.to_mesh.try_send(pkt.to_vec()) {
             Ok(()) => {
@@ -262,6 +290,7 @@ impl FipsNode {
             npub: Some(self.npub.clone()),
             address: Some(self.address.to_string()),
             mtu: Some(self.mtu),
+            dns_server: self.dns_serving.then(|| dns::RESOLVER.to_string()),
             uptime_s: self.started.elapsed().as_secs(),
             packets_to_mesh: get(&c.to_mesh),
             bytes_to_mesh: get(&c.to_mesh_bytes),
@@ -276,6 +305,8 @@ impl FipsNode {
     pub fn stop(self) {}
 
     fn shutdown(&mut self) {
+        // First: it waits for its worker, so no answer is delivered later.
+        self.resolver.take();
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
