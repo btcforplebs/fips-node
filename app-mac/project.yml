@@ -1,0 +1,67 @@
+name: FipsNodeMac
+options:
+  bundleIdPrefix: com.havenapp.fipsnode.mac
+  deploymentTarget:
+    macOS: "14.0"
+packages:
+  # The three packages the iOS app (app/) uses, local only. FIPS_PKGS is the
+  # folder holding them: ../.. (the live checkouts in ~/.buzz/REPOS) unless
+  # scripts/build.sh is given detached worktrees at fixed commits.
+  FipsNodeStatus: { path: "${FIPS_PKGS}/fips-node-status-tao" }
+  FipsNodeSettings: { path: "${FIPS_PKGS}/fips-node-settings-tory" }
+  FipsNodeKeys: { path: "${FIPS_PKGS}/fips-node-keys-tidy" }
+  Yams: { url: https://github.com/jpsim/Yams.git, from: 5.1.0 }
+settings:
+  base:
+    DEVELOPMENT_TEAM: 525WQ48Y72
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    GENERATE_INFOPLIST_FILE: YES
+    ARCHS: arm64
+    ENABLE_HARDENED_RUNTIME: NO
+    # Dev signing only: scripts/build.sh signs with the portal Mac dev
+    # profiles (build/profiles, not committed). No ASC record, no TestFlight.
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    PROVISIONING_PROFILE_SPECIFIER: ""
+targets:
+  FipsNodeMac:
+    type: application
+    platform: macOS
+    sources: [App, Shared]
+    dependencies:
+      - target: FipsNodeMacTunnel
+      - package: FipsNodeStatus
+      - package: FipsNodeSettings
+      - package: FipsNodeKeys
+      - package: Yams
+      - framework: ../rust/build/macos/FipsNode.xcframework
+        embed: false
+      # The Mac engine carries the CoreBluetooth BLE transport (unused here:
+      # the rules allow UDP only), so the lib needs the framework to link.
+      - sdk: CoreBluetooth.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.havenapp.fipsnode.mac
+        PRODUCT_NAME: FipsNodeMac
+        PRODUCT_MODULE_NAME: FipsNodeMacApp
+        INFOPLIST_KEY_CFBundleDisplayName: "FIPS Node (beta)"
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+  FipsNodeMacTunnel:
+    type: app-extension
+    platform: macOS
+    sources: [Tunnel, Shared]
+    dependencies:
+      - package: FipsNodeKeys
+      - framework: ../rust/build/macos/FipsNode.xcframework
+        embed: false
+      # The Mac engine carries the CoreBluetooth BLE transport (unused here:
+      # the rules allow UDP only), so the lib needs the framework to link.
+      - sdk: CoreBluetooth.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.havenapp.fipsnode.mac.tunnel
+        PRODUCT_NAME: FipsNodeMacTunnel
+        INFOPLIST_FILE: Tunnel/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: FipsNodeMacTunnel
