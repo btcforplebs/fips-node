@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The logo file's own edge navy, behind the launcher icon. -->
+    <color name="logo_navy">#020D1E</color>
+    <!-- fips.network page navy (bg-page). -->
+    <color name="page">#0D1117</color>
+</resources>
