@@ -37,20 +37,34 @@ public final class NearbyModel {
             if let self { await self.ask(NearbyRequest(set: self.defaults.bool(forKey: NearbyService.enabledKey))) }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
-                await self?.ask(NearbyRequest())
+                guard let self else { return }
+                await self.ask(NearbyRequest(set: self.pendingSet()))
             }
         }
     }
 
     public func stopPolling() { poll?.cancel(); poll = nil }
 
+    /// The app's choice again while the tunnel's differs: a set sent while
+    /// the tunnel was restarting is lost (device check, 12-08), so it is
+    /// resent until the tunnel answers with it.
+    func pendingSet() -> Bool? {
+        let want = defaults.bool(forKey: NearbyService.enabledKey)
+        return lastTunnelEnabled == want ? nil : want
+    }
+    @ObservationIgnored private var lastTunnelEnabled: Bool?
+
+    func pollOnceForTest() async { await ask(NearbyRequest(set: pendingSet())) }
+
     private func ask(_ req: NearbyRequest) async {
         guard let data = try? await send(req.encoded()),
               let r = try? JSONDecoder().decode(NearbyReply.self, from: data) else {
             // Tunnel off: keep the app's choice, nothing is looking.
             reply = NearbyReply(enabled: defaults.bool(forKey: NearbyService.enabledKey), state: .waitingForNode, peers: [])
+            lastTunnelEnabled = nil
             return
         }
+        lastTunnelEnabled = r.enabled
         reply = r
     }
 }

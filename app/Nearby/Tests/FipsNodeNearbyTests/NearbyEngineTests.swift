@@ -118,3 +118,30 @@ final class NearbyWireTests: XCTestCase {
         XCTAssertEqual(NearbyReply(enabled: true, state: .looking, peers: [p(true), p(false)]).statusLine, "2 phones nearby, 1 linked")
     }
 }
+
+@MainActor
+final class NearbyModelTests: XCTestCase {
+    /// A set lost while the tunnel restarted is resent until the tunnel agrees.
+    func testLostSetIsResent() async throws {
+        let d = try XCTUnwrap(UserDefaults(suiteName: "nearby-model-\(UUID())"))
+        var tunnelOn = false
+        var up = false
+        var sent: [NearbyRequest] = []
+        let m = NearbyModel(defaults: d) { data in
+            let req = try JSONDecoder().decode(NearbyRequest.self, from: data)
+            sent.append(req)
+            guard up else { throw URLError(.notConnectedToInternet) }
+            if let s = req.nearby.set { tunnelOn = s }
+            return try JSONEncoder().encode(NearbyReply(enabled: tunnelOn, state: .looking, peers: []))
+        }
+        m.setEnabled(true)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(tunnelOn, "the first set hit a restarting tunnel")
+        up = true
+        XCTAssertEqual(m.pendingSet(), true)
+        // one poll round
+        await m.pollOnceForTest()
+        XCTAssertTrue(tunnelOn)
+        XCTAssertNil(m.pendingSet(), "agreed: polls only read now")
+    }
+}
