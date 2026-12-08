@@ -8,6 +8,8 @@ packages:
   FipsNodeStatus: { path: ../../fips-node-status-tao }
   FipsNodeSettings: { path: ../../fips-node-settings-tory }
   FipsNodeKeys: { path: ../../fips-node-keys-tidy }
+  # Find phones nearby (Tal, fips-node-ios-tal-nearby): runs in the tunnel.
+  FipsNodeNearby: { path: Nearby }
   Yams: { url: https://github.com/jpsim/Yams.git, from: 5.1.0 }
 settings:
   base:
@@ -33,6 +35,7 @@ targets:
       - package: FipsNodeStatus
       - package: FipsNodeSettings
       - package: FipsNodeKeys
+      - package: FipsNodeNearby
       - package: Yams
       - framework: ../rust/build/ios/FipsNode.xcframework
         embed: false
@@ -48,6 +51,14 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_NSCameraUsageDescription: "Scan a node key QR code."
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Find phones nearby links this node to FIPS devices in Wi-Fi range."
+    # NSBonjourServices is an array, which INFOPLIST_KEY_ can't carry; this
+    # file is merged with the generated one. A browse for a type not listed
+    # fails with NoAuth (-65555), silently.
+    info:
+      path: App/Info.plist
+      properties:
+        NSBonjourServices: [_fips._udp]
     entitlements:
       path: App/App.entitlements
       properties:
@@ -59,6 +70,7 @@ targets:
     sources: [Tunnel, Shared]
     dependencies:
       - package: FipsNodeKeys
+      - package: FipsNodeNearby
       - framework: ../rust/build/ios/FipsNode.xcframework
         embed: false
     settings:

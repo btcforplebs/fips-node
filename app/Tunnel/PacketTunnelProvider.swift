@@ -4,6 +4,7 @@ import Network
 import os
 import FipsNode
 import FipsNodeKeys
+import FipsNodeNearby
 
 // The FIPS node, in the packet tunnel. Shape from Ted's S0 spike
 // (fips-node-ios-ted-s0, Tunnel/PacketTunnelProvider.swift): fd00::/8 route,
@@ -60,6 +61,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let log = Logger(subsystem: "com.havenapp.fipsnode", category: "tunnel")
     private let pathMonitor = NWPathMonitor()
     private let work = DispatchQueue(label: "fipsnode.control", qos: .utility, attributes: .concurrent)
+    /// Find phones nearby (app/Nearby): off until the app's switch turns it on.
+    private lazy var nearby = NearbyService(node: NearbyNode(
+        statusJSON: { FipsNodeStatusJSON().map { p in defer { FipsNodeFreeString(p) }; return Data(String(cString: p).utf8) } },
+        control: { cmd, params, ms in
+            var out: UnsafeMutablePointer<CChar>?
+            let rc = FipsNodeControl(cmd, params, ms, &out)
+            defer { FipsNodeFreeString(out) }
+            return (rc, out.map { String(cString: $0) } ?? "")
+        }))
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         FipsNodeSetLogCallback(logLine, nil, "info")
@@ -113,6 +123,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.log.notice("started \(address, privacy: .public) mtu \(mtu)")
                 self.readLoop()
                 completionHandler(nil)
+                NearbyLog.sink = { LogRing.shared.append($0) }
+                self.nearby.nodeStarted()
             }
         }
     }
@@ -148,12 +160,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         log.notice("stop reason \(reason.rawValue)")
         pathMonitor.cancel()
+        nearby.nodeStopped()
         FipsNodeStop()
         completionHandler()
     }
 
     /// The app's StatusSource: one request per message (Shared.swift).
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
+        if nearby.handle(messageData, reply: completionHandler) { return }
         guard let req = try? JSONDecoder().decode(TunnelRequest.self, from: messageData) else {
             completionHandler?(Self.errorReply("bad request")); return
         }
