@@ -52,7 +52,9 @@ void FipsNodeSetLogCallback(FipsNodeLogFn cb, void *ctx, const char *filter);
 // must stay valid until FipsNodeStop returns.
 // The config may not hold a key (node.identity.nsec is refused). The control
 // socket (node.control) is forced off; use FipsNodeControl. No system TUN is
-// created whatever tun.* says.
+// created whatever tun.* says. If node.rendezvous.nostr.advert_relays or
+// dm_relays is not set, it is set to wss://relay.primal.net and
+// wss://relay.btcforplebs.com (never upstream's damus/nos.lol defaults).
 // On a failure, *error_out (if not NULL) is set to a message for the user.
 int32_t FipsNodeStart(const char *nsec, const char *config_yaml,
                       FipsNodePacketFn on_packet, void *ctx, char **error_out);
