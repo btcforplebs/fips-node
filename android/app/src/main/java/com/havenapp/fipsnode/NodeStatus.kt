@@ -32,12 +32,14 @@ data class NodeStatus(
     /** The lowest measured round trip to a linked peer, and who; null until measured. */
     val bestRttMs: Double? = null,
     val bestRttPeer: String? = null,
+    /** From the engine's own show_status (is_leaf_only), null if unknown (A4). */
+    val helpsRoute: Boolean? = null,
 ) {
     companion object {
         val STOPPED = NodeStatus(running = false)
         private val json = Json { ignoreUnknownKeys = true }
 
-        fun parse(statusJson: String, showPeersJson: String? = null): NodeStatus {
+        fun parse(statusJson: String, showPeersJson: String? = null, showStatusJson: String? = null): NodeStatus {
             val o = runCatching { json.parseToJsonElement(statusJson).jsonObject }.getOrNull() ?: return STOPPED
             fun str(k: String) = o[k]?.jsonPrimitive?.contentOrNull
             fun num(k: String) = o[k]?.jsonPrimitive?.longOrNull
@@ -60,11 +62,19 @@ data class NodeStatus(
                 linkedPeers = linked?.size,
                 bestRttMs = best?.first,
                 bestRttPeer = best?.second?.let { it.str("display_name") ?: it.str("npub")?.let(::short) ?: it.str("node_addr") },
+                helpsRoute = showStatusJson?.let(::leafOnly)?.not(),
             )
         }
 
         /** Peers in a control("show_peers") answer, or null if it failed. */
         fun peerCount(controlJson: String): Int? = peerList(controlJson)?.size
+
+        /** is_leaf_only in a control("show_status") answer, or null if it failed. */
+        fun leafOnly(controlJson: String): Boolean? {
+            val o = runCatching { json.parseToJsonElement(controlJson).jsonObject }.getOrNull() ?: return null
+            if (o["ok"]?.jsonPrimitive?.booleanOrNull != true) return null
+            return (o["data"] as? JsonObject)?.get("is_leaf_only")?.jsonPrimitive?.booleanOrNull
+        }
 
         private fun peerList(controlJson: String): List<JsonObject>? {
             val o = runCatching { json.parseToJsonElement(controlJson).jsonObject }.getOrNull() ?: return null

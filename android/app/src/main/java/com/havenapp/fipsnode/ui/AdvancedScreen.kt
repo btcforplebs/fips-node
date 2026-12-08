@@ -10,6 +10,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.havenapp.fipsnode.AppFiles
 import com.havenapp.fipsnode.FipsNative
+import com.havenapp.fipsnode.config.NodeSettings
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
 
 /** Advanced: everything Home leaves out. The node key, and the node config. */
 @Composable
@@ -18,13 +21,32 @@ fun AdvancedScreen(onBack: () -> Unit, onNodeKey: () -> Unit) {
     val configs = remember { AppFiles.configStore(ctx) }
     var yaml by remember { mutableStateOf(configs.load()) }
     var result by remember { mutableStateOf<Result?>(null) }
+    val settings = remember { NodeSettings(ctx) }
+    var helpRoute by remember { mutableStateOf(settings.helpRoute) }
 
     Page("Advanced", onBack) {
         LinkRow("Node key", hint = "Show, import, replace", onClick = onNodeKey)
         Note("This phone's own name on the mesh, made on first run and wrapped by Android Keystore. It is not a Nostr account key.")
 
+        Panel("Routing") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(NodeSettings.HELP_ROUTE_TITLE, color = Look.textPrimary, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = helpRoute,
+                    onCheckedChange = { settings.helpRoute = it; helpRoute = it },
+                    modifier = Modifier.testTag("help-route"),
+                    colors = SwitchDefaults.colors(
+                        checkedTrackColor = Look.cyan, checkedThumbColor = Look.page,
+                        uncheckedTrackColor = Look.page, uncheckedThumbColor = Look.textSecondary, uncheckedBorderColor = Look.border,
+                    ),
+                )
+            }
+            Note(NodeSettings.HELP_ROUTE_LINE)
+            Note("Applies the next time FIPS is turned on.")
+        }
+
         Panel("Node config") {
-            Note("The starter config is leaf-only, uses a random UDP port and never posts this phone's address on relays, so the node has no peers until you add one. Changes apply the next time FIPS is turned on.")
+            Note("The config stays leaf-only (routing is the switch above), uses a random UDP port and never posts this phone's address on relays, so the node has no peers until you add one. Changes apply the next time FIPS is turned on.")
             Note("To add a peer, replace peers: [] with:")
             Text(PEER_EXAMPLE.trimEnd(), fontFamily = Look.mono, color = Look.cyanBright, fontSize = 12.sp, lineHeight = 16.sp)
             OutlinedTextField(

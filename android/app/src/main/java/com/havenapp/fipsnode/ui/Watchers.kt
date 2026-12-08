@@ -29,7 +29,8 @@ fun rememberNodeStatus(): NodeStatus {
                 status = withContext(Dispatchers.IO) {
                     val s = FipsNative.statusJson()
                     val running = NodeStatus.parse(s).running
-                    NodeStatus.parse(s, if (running) FipsNative.control("show_peers", null, 1000) else null)
+                    if (!running) NodeStatus.parse(s)
+                    else NodeStatus.parse(s, FipsNative.control("show_peers", null, 1000), FipsNative.control("show_status", null, 1000))
                 }
                 delay(1000)
             }

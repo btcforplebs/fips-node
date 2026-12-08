@@ -77,6 +77,18 @@ showed "0 peers: add a peer in Advanced". After adding a Mac node
 (`cargo run --example host_peer -- 2121`) as a peer at `10.0.2.2:2121`,
 peers went to 1 and `ping6` to its mesh address returned 4/4 at about 4 ms.
 
+## Help route for others (A4)
+
+Advanced has a switch, **Help route for others**, off by default: "Uses more
+battery and data, and other people's traffic passes through this phone."
+It is the only way the node runs with `leaf_only: false`. The saved YAML
+must still say `leaf_only: true`, and `rules::for_start` turns it off at
+start only when the switch is on, then checks every other rule again
+(configured_only and no advertising stay). Home shows the engine's own
+`is_leaf_only` from `show_status` as "Own traffic only" / "Helps route for
+others". Emulator check 2026-12-08: the switch is off at first, and after
+it is turned on and FIPS restarted, Home reads "Helps route for others".
+
 Until 2026-12-08 the starter used `policy: open` (2 public peers in 3 s);
 A3 removed it because it posts the phone's public IP:port on the relays.
 

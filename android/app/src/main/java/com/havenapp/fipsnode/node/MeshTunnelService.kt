@@ -18,7 +18,10 @@ import com.havenapp.fipsnode.FipsNative
 import com.havenapp.fipsnode.MainActivity
 import com.havenapp.fipsnode.R
 import com.havenapp.fipsnode.config.NodeConfig
+import com.havenapp.fipsnode.config.NodeSettings
 import com.havenapp.fipsnode.key.LegacyKeyMigration
+import com.havenapp.fipsnode.nearby.FipsControlEngine
+import com.havenapp.fipsnode.nearby.NearbyRunner
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -33,6 +36,9 @@ class MeshTunnelService : VpnService() {
 
     private val lane: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "fipsnode-lane") }
     private var watching: ConnectivityManager.NetworkCallback? = null
+
+    /** Find phones nearby (module :nearby): runs with the node, idle while its own switch is off. No FGS of its own. */
+    private val nearby by lazy { NearbyRunner(this, FipsControlEngine(FipsNative::statusJson, FipsNative::control)) }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_OFF) {
@@ -58,13 +64,14 @@ class MeshTunnelService : VpnService() {
             val address = FipsNative.address(nsec) ?: error("The node key could not be read.")
             val tun = establish(TunnelPlan(address)) ?: error("Android did not allow the VPN. Turn FIPS on again to allow it.")
             // From here Rust owns the fd, also on failure.
-            FipsNative.start(nsec, yaml, tun.detachFd())
+            FipsNative.start(nsec, yaml, tun.detachFd(), NodeSettings(this).helpRoute)
         } catch (e: Exception) {
             e.message ?: e.toString()
         }
         if (why == null) {
             Node.moveTo(Node.Phase.ON)
             watchNetwork()
+            nearby.start()
             Log.i(TAG, "on")
         } else {
             Log.w(TAG, "start failed: $why")
@@ -78,6 +85,7 @@ class MeshTunnelService : VpnService() {
     private fun bringDown() {
         if (Node.phase.value == Node.Phase.OFF) return
         Node.moveTo(Node.Phase.TURNING_OFF)
+        nearby.stop()
         unwatchNetwork()
         FipsNative.stop()
         Node.moveTo(Node.Phase.OFF)
@@ -129,7 +137,7 @@ class MeshTunnelService : VpnService() {
     }
 
     override fun onDestroy() {
-        lane.execute(::bringDown)
+        lane.execute { bringDown(); nearby.close() }
         lane.shutdown()
         super.onDestroy()
     }

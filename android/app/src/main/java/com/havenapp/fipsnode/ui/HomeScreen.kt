@@ -38,6 +38,8 @@ import com.havenapp.fipsnode.Format
 import com.havenapp.fipsnode.NodeStatus
 import com.havenapp.fipsnode.key.LegacyKeyMigration
 import com.havenapp.fipsnode.node.Node
+import com.havenapp.fipsnode.nearby.NearbyColors
+import com.havenapp.fipsnode.nearby.NearbySwitch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -103,6 +105,13 @@ fun HomeScreen(onToggle: (Boolean) -> Unit, onAdvanced: () -> Unit) {
             status.npub?.let { Spacer(Modifier.height(10.dp)); IdentityPanel(it, status.address) }
             Spacer(Modifier.height(10.dp))
         }
+        Panel {
+            NearbySwitch(
+                nodeOn = phase == Node.Phase.ON,
+                colors = NearbyColors(text = Look.textPrimary, secondary = Look.textSecondary, on = Look.cyan, track = Look.page, border = Look.border),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
         LinkRow("Advanced", hint = "Node key, peers, config", onClick = onAdvanced)
     }
 }
@@ -168,6 +177,7 @@ private fun stats(s: NodeStatus, network: String?): List<Stat> = buildList {
     s.linkedPeers?.let { add(Stat("Linked peers", "$it")) }
     add(Stat("Time on", Format.duration(s.uptimeS)))
     s.bestRttMs?.let { add(Stat("Best round trip", Format.ms(it), s.bestRttPeer)) }
+    s.helpsRoute?.let { add(Stat("Routing", if (it) "Helps others" else "Own traffic")) }
     network?.let { add(Stat("Network", it)) }
     s.bytesToMesh?.let { add(Stat("Sent", Format.bytes(it))) }
     s.bytesFromMesh?.let { add(Stat("Received", Format.bytes(it))) }

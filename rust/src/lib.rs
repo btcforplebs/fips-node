@@ -110,6 +110,7 @@ pub extern "system" fn Java_com_havenapp_fipsnode_FipsNative_start(
     nsec: JString,
     yaml: JString,
     fd: jint,
+    help_route: jni::sys::jboolean,
 ) -> jstring {
     init_logging();
     // Our copy is wiped on drop; the JVM's String is the caller's to drop.
@@ -124,12 +125,16 @@ pub extern "system" fn Java_com_havenapp_fipsnode_FipsNative_start(
             }
             return Some("already running".into());
         }
-        if let Some(p) = rules::problem(&yaml) {
-            if fd >= 0 {
-                unsafe { libc::close(fd) };
+        // "Help route for others" (Advanced) is the only way leaf_only goes off.
+        let yaml = match rules::for_start(&yaml, help_route != 0) {
+            Ok(y) => y,
+            Err(p) => {
+                if fd >= 0 {
+                    unsafe { libc::close(fd) };
+                }
+                return Some(p);
             }
-            return Some(p);
-        }
+        };
         match FdNode::start(&nsec, &yaml, fd) {
             Ok(n) => {
                 *slot = Some(n);

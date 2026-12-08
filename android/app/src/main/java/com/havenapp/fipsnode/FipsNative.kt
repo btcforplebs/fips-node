@@ -24,8 +24,10 @@ object FipsNative {
     /**
      * Start on a detached VpnService TUN fd (Rust closes it). Null on success,
      * else the error. Blocks until the node is up: not on the main thread.
+     * [helpRoute] is the "Help route for others" switch: the only way the
+     * node runs with leaf_only off.
      */
-    @JvmStatic external fun start(nsec: String, yaml: String, tunFd: Int): String?
+    @JvmStatic external fun start(nsec: String, yaml: String, tunFd: Int, helpRoute: Boolean): String?
 
     /** Stop and close the TUN fd. Idempotent. */
     @JvmStatic external fun stop()
