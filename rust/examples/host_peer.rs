@@ -1,10 +1,11 @@
 //! A FIPS node on this computer for the emulator to find and ping, so the
 //! app's peer list and data path can be checked without another device.
-//! From Tidy's host_peer (fips-node-android-tidy c2f8da8), plus rendezvous.
+//! From Tidy's host_peer (fips-node-android-tidy c2f8da8).
 //!
-//!   cargo run --example host_peer               # zero-setup proof: finds and is found
-//!                                               # through relay.primal.net + relay.btcforplebs.com
-//!   cargo run --example host_peer -- --direct 2121   # no relays, UDP 0.0.0.0:2121 (emulator: 10.0.2.2)
+//!   cargo run --example host_peer -- 2121   # no relays, UDP 0.0.0.0:2121 (emulator: 10.0.2.2)
+//!
+//! Add it to the emulator's config as a peer at 10.0.2.2:<port>. There is no
+//! relay mode: it would post this computer's public address on the relays.
 //!
 //! It prints its npub and mesh address, answers pings (ICMPv6 echo) sent to
 //! its mesh address, and prints its peers every 10 s. Ctrl-C stops it. It is
@@ -48,15 +49,10 @@ fn echo_reply(p: &[u8]) -> Option<Vec<u8>> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let yaml = if args.first().map(String::as_str) == Some("--direct") {
-        let port: u16 = args.get(1).and_then(|p| p.parse().ok()).unwrap_or(2121);
-        format!(
-            "node:\n  rendezvous:\n    nostr:\n      enabled: false\ndns:\n  enabled: false\ntransports:\n  udp:\n    bind_addr: \"0.0.0.0:{port}\"\npeers: []\n"
-        )
-    } else {
-        // The same discovery settings as the app's starter config.
-        "node:\n  rendezvous:\n    nostr:\n      enabled: true\n      advertise: true\n      policy: open\n      share_local_candidates: false\n      advert_relays: [\"wss://relay.primal.net\", \"wss://relay.btcforplebs.com\"]\n      dm_relays: [\"wss://relay.primal.net\", \"wss://relay.btcforplebs.com\"]\ndns:\n  enabled: false\ntransports:\n  udp:\n    bind_addr: \"0.0.0.0:0\"\n    advertise_on_nostr: true\n    public: false\npeers: []\n".to_string()
-    };
+    let port: u16 = args.iter().find_map(|a| a.parse().ok()).unwrap_or(2121);
+    let yaml = format!(
+        "node:\n  rendezvous:\n    nostr:\n      enabled: false\ndns:\n  enabled: false\ntransports:\n  udp:\n    bind_addr: \"0.0.0.0:{port}\"\npeers: []\n"
+    );
     let (tx, rx) = channel::<Vec<u8>>();
     let node = FipsNode::start(&generate_nsec(), &yaml, Box::new(move |p: &[u8]| {
         let _ = tx.send(p.to_vec());

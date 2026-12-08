@@ -3,6 +3,7 @@ package com.havenapp.fipsnode.config
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -44,15 +45,34 @@ class NodeConfigTest {
     }
 
     @Test
-    fun starterIsLeafOnlyRandomPortAndFindsPeersByItself() {
+    fun starterIsLeafOnlyRandomPortAndAdvertisesNothing() {
         val y = NodeConfig.STARTER_YAML
         assertTrue(y.contains("  leaf_only: true\n"))
         assertTrue(y.contains("bind_addr: \"0.0.0.0:0\""))
         assertFalse(y.contains("2121"))
-        assertTrue(y.contains("      enabled: true\n      advertise: true\n      policy: open\n"))
-        // No peer address baked in: discovery is through the relays only.
+        // A3: the phone's address never goes on relays (Logen's home IP rule).
+        assertTrue(y.contains("      enabled: true\n      advertise: false\n      policy: configured_only\n"))
+        assertTrue(y.contains("    advertise_on_nostr: false\n    public: false\n"))
+        assertFalse(y.contains("policy: open"))
+        // No peer address baked in: the user adds peers under Advanced.
         assertTrue(y.endsWith("peers: []\n"))
         assertFalse(Regex("\\d+\\.\\d+\\.\\d+\\.\\d+:[1-9]").containsMatchIn(y))
+    }
+
+    @Test
+    fun anythingThatAdvertisesThePhoneIsRefused() {
+        val s = NodeConfig.STARTER_YAML
+        for (bad in listOf(
+            s.replace("policy: configured_only", "policy: open"),
+            s.replace("policy: configured_only", "policy: \"open\""),
+            s.replace("      advertise: false", "      advertise: true"),
+            s.replace("advertise_on_nostr: false", "advertise_on_nostr: true"),
+            s.replace("public: false", "public: true"),
+            s.replace("    public: false\n", "    public: false\n    external_addr: \"198.51.100.1\"\n"),
+        )) {
+            assertNotEquals(s, bad)
+            assertTrue(bad, NodeConfig.problem(bad)!!.contains("never posts"))
+        }
     }
 
     @Test

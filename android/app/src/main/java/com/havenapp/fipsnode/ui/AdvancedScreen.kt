@@ -25,7 +25,9 @@ fun AdvancedScreen(onBack: () -> Unit, onNodeKey: () -> Unit) {
         }
 
         Panel("Node config (YAML)") {
-            Note("The starter config is leaf-only, uses a random UDP port, and finds peers through relay.primal.net and relay.btcforplebs.com. Changes apply the next time FIPS is turned on.")
+            Note("The starter config is leaf-only, uses a random UDP port, and never posts this phone's address on relays, so it has no peers until you add one. Changes apply the next time FIPS is turned on.")
+            Note("To add a peer, replace peers: [] with:")
+            Text(PEER_EXAMPLE, fontFamily = FipsColors.mono, color = FipsColors.textPrimary, fontSize = 12.sp)
             OutlinedTextField(
                 value = yaml,
                 onValueChange = { yaml = it; note = null },
@@ -45,3 +47,6 @@ fun AdvancedScreen(onBack: () -> Unit, onNodeKey: () -> Unit) {
         }
     }
 }
+
+/** How a peer is written in the YAML (shown under Advanced). */
+const val PEER_EXAMPLE = "peers:\n  - npub: \"npub1…\"\n    addresses:\n      - transport: udp\n        addr: \"203.0.113.7:2121\"\n"

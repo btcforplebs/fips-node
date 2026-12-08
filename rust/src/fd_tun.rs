@@ -243,14 +243,13 @@ mod tests {
     #[test]
     fn the_apps_starter_config_starts() {
         let yaml = kotlin_starter_yaml();
-        assert!(yaml.contains("policy: open\n") && yaml.contains("\"0.0.0.0:0\"") && yaml.contains("wss://relay.primal.net"), "{yaml}");
+        assert!(yaml.contains("policy: configured_only\n") && yaml.contains("advertise: false\n") && yaml.contains("\"0.0.0.0:0\"") && yaml.contains("wss://relay.primal.net"), "{yaml}");
         assert!(!yaml.contains("${"), "unsubstituted Kotlin template: {yaml}");
         assert_eq!(crate::rules::problem(&yaml), None);
         fipsnode::config::parse(&yaml).expect("the app's starter config is valid");
         let local = yaml
             .replace("0.0.0.0:0", "127.0.0.1:0")
-            .replace("      enabled: true\n", "      enabled: false\n")
-            .replace("    advertise_on_nostr: true\n", "    advertise_on_nostr: false\n");
+            .replace("      enabled: true\n", "      enabled: false\n");
         assert_ne!(local, yaml);
         let (_ours, theirs) = fake_tun();
         FdNode::start(&fipsnode::generate_nsec(), &local, theirs).expect("the app's starter config starts");

@@ -45,21 +45,31 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 is not checked out yet. Relays are relay.primal.net + relay.btcforplebs.com
 (fipsnode's default when the YAML names none).
 
-## Peers with zero setup
+## Peers are added by hand (configured_only)
 
-The starter config is leaf-only, binds UDP on a random port (never a fixed
-open port), and uses Nostr rendezvous on relay.primal.net +
-relay.btcforplebs.com with `policy: open`. The node finds the FIPS nodes
-that advertise there and connects to them by itself. There are no seed
-addresses in the app.
+The phone never posts its address on public relays (Logen: his home IP is
+never published). The starter config is leaf-only, binds UDP on a random
+port, and runs Nostr rendezvous as `policy: configured_only` with
+`advertise: false` and `advertise_on_nostr: false`. So a new node has
+**0 peers**, and Home says "0 peers: add a peer in Advanced". The rules
+(Rust `rules.rs`, at save and again at start) refuse `policy: open`,
+`advertise: true` (also when left out, since the engine default is true),
+and a UDP transport with `advertise_on_nostr`, `public` or `external_addr`.
+They also refuse every transport except UDP, a fixed UDP port, and a .fips
+DNS bound off loopback.
 
-Emulator proof (2026-12-08):
-- An upgrade over the A1 build kept npub10hfk8…lvqx29, and the plain-text
-  key file was moved into Keystore and removed.
-- Discovery saw 39 adverts and connected **2 public peers** within 3 s.
-- `ping6` from the emulator to a Mac node (`cargo run --example host_peer`,
-  the same discovery settings, nothing configured on either side): **6/6
-  replies**, about 330 ms, routed through those public peers.
+A peer goes under `peers:` with an address, or with `via_nostr: true` to
+reach it through the relays by encrypted messages to that peer only.
+Zero-setup peers through a rented middle node may come later; they are not
+built yet.
+
+Emulator proof (2026-12-08, A3): the starter came up with 0 peers and Home
+showed "0 peers: add a peer in Advanced". After adding a Mac node
+(`cargo run --example host_peer -- 2121`) as a peer at `10.0.2.2:2121`,
+peers went to 1 and `ping6` to its mesh address returned 4/4 at about 4 ms.
+
+Until 2026-12-08 the starter used `policy: open` (2 public peers in 3 s);
+A3 removed it because it posts the phone's public IP:port on the relays.
 
 ## Tests
 
@@ -89,9 +99,9 @@ Emulator proof (2026-12-08):
 - **No friendly settings forms yet** (the iOS forms are Tory's). There is
   only the raw YAML editor with Check/Save/Reset, which applies at the next
   start.
-- **`policy: open` accepts any node** that advertises on our two relays.
-  Leaf-only limits what it carries for them, but upstream's `leaf_only`
-  shapes only the bloom filter (issue #216).
+- **No peers out of the box.** `policy: open` is refused (see above);
+  upstream's `leaf_only` shapes only the bloom filter (issue #216), so an
+  open node would also carry strangers' traffic.
 - **`.fips` names do not resolve.** The engine's DNS listens on `[::1]:5354`
   inside the app, and the VPN sets no DNS server. k0sti's TUN-level DNS
   intercept is the model for doing this later.

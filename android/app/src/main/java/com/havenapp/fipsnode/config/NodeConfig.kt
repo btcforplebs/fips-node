@@ -10,11 +10,13 @@ object NodeConfig {
 
     /**
      * What a new node runs. Leaf only, UDP on a random port (never an open
-     * fixed port on a phone), Nostr rendezvous on the starter relays, and
-     * `policy: open`: the node finds other FIPS nodes advertising on those
-     * relays by itself, so it has peers with zero setup and no seed address
-     * baked in. LAN addresses are not shared (`share_local_candidates:
-     * false`): with `policy: open` they would go to any advertiser. The node key is never in here; it goes beside the config.
+     * fixed port on a phone), and Nostr rendezvous on the starter relays as
+     * `policy: configured_only` with nothing advertised: the phone never posts
+     * its address on public relays (Logen: his home IP is never published),
+     * so it starts with no peers and the user adds one under Advanced. A
+     * configured peer marked `via_nostr` is still reached through the relays,
+     * by encrypted messages to that peer only. LAN addresses are not shared
+     * (`share_local_candidates: false`). The node key is never in here; it goes beside the config.
      */
     val STARTER_YAML: String = """
         |node:
@@ -24,8 +26,8 @@ object NodeConfig {
         |  rendezvous:
         |    nostr:
         |      enabled: true
-        |      advertise: true
-        |      policy: open
+        |      advertise: false
+        |      policy: configured_only
         |      share_local_candidates: false
         |      advert_relays: [${STARTER_RELAYS.joinToString(", ") { "\"$it\"" }}]
         |      dm_relays: [${STARTER_RELAYS.joinToString(", ") { "\"$it\"" }}]
@@ -34,7 +36,7 @@ object NodeConfig {
         |transports:
         |  udp:
         |    bind_addr: "0.0.0.0:0"
-        |    advertise_on_nostr: true
+        |    advertise_on_nostr: false
         |    public: false
         |peers: []
         |""".trimMargin()
@@ -51,6 +53,18 @@ object NodeConfig {
         if (Regex("nsec1[a-z0-9]{20,}").containsMatchIn(lower)) {
             return "A key does not belong in the config. The node key is set under Advanced, Node key."
         }
+        // The engine check (Rust rules) is the real gate, on the parsed YAML;
+        // this catches the plain spellings before a round trip.
+        ADVERTISES.firstOrNull { it.containsMatchIn(lower) }?.let {
+            return "This app never posts the phone's address on relays. Use policy: configured_only, advertise: false, and add peers under Advanced."
+        }
         return null
     }
+
+    /** Settings that would post this phone's address on relays. */
+    private val ADVERTISES = listOf(
+        Regex("""(?m)^\s*policy:\s*["']?open\b"""),
+        Regex("""(?m)^\s*(advertise|advertise_on_nostr|public):\s*["']?(true|yes|on)\b"""),
+        Regex("""(?m)^\s*external_addr:"""),
+    )
 }

@@ -80,6 +80,11 @@ fun HomeScreen(onToggle: (Boolean) -> Unit, onAdvanced: () -> Unit) {
             fontSize = 22.sp,
             color = if (state == FipsVpnService.State.ON) FipsColors.green else FipsColors.textSecondary,
         )
+        // configured_only (A3): a new node has no peers until one is added,
+        // which is expected, not broken. Say so plainly.
+        if (state == FipsVpnService.State.ON && status.running && status.peers == 0) {
+            Text(NO_PEERS, color = FipsColors.gold, modifier = Modifier.padding(top = 8.dp).testTag("no-peers"))
+        }
         (error ?: keyIssue)?.let { Text(it, color = FipsColors.red, modifier = Modifier.padding(top = 8.dp)) }
         Spacer(Modifier.weight(1f))
         StatusPanel(status)
@@ -102,3 +107,6 @@ fun StatusPanel(s: NodeStatus) {
         Row2("Packets", "${s.packetsToMesh} out · ${s.packetsFromMesh} in")
     }
 }
+
+/** What Home says when the node is on with no peers. */
+const val NO_PEERS = "0 peers: add a peer in Advanced"
