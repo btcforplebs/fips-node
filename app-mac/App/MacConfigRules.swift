@@ -16,7 +16,10 @@ import Yams
 ///   `public` all off);
 /// - UDP only, on a FIXED port (the QR carries it; port 0 would change it
 ///   every start and break the phone's saved peer);
-/// - no key in the config; never damus or nos.lol.
+/// - no key in the config; never damus or nos.lol;
+/// - no router port mapping (UPnP, NAT-PMP, PCP): upstream a1ad22cd4 has none,
+///   and any key naming one is refused, so a future upstream switch can't
+///   open the home router or learn the public IP (Tod dbd1ba75).
 ///
 /// Unlike the phone (app/App/ConfigRules.swift) the Mac is a full node, not
 /// leaf-only.
@@ -30,6 +33,9 @@ enum MacConfigRules {
         }
         if lower.range(of: #"nsec1[a-z0-9]{20,}"#, options: .regularExpression) != nil {
             return "A key does not belong in the config. The node key is under Key."
+        }
+        if lower.range(of: #"(upnp|nat[_-]?pmp|\bpcp\b|port[_-]?mapping|port[_-]?forward)"#, options: .regularExpression) != nil {
+            return "This Mac never asks the router to open a port (UPnP, NAT-PMP, PCP). Remove that setting."
         }
         guard let root = (try? Yams.compose(yaml: yaml)) ?? nil else { return nil }
 
