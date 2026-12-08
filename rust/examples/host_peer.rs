@@ -55,7 +55,7 @@ fn main() {
         )
     } else {
         // The same discovery settings as the app's starter config.
-        "node:\n  rendezvous:\n    nostr:\n      enabled: true\n      advertise: true\n      policy: open\n      share_local_candidates: true\n      advert_relays: [\"wss://relay.primal.net\", \"wss://relay.btcforplebs.com\"]\n      dm_relays: [\"wss://relay.primal.net\", \"wss://relay.btcforplebs.com\"]\ndns:\n  enabled: false\ntransports:\n  udp:\n    bind_addr: \"0.0.0.0:0\"\n    advertise_on_nostr: true\n    public: false\npeers: []\n".to_string()
+        "node:\n  rendezvous:\n    nostr:\n      enabled: true\n      advertise: true\n      policy: open\n      share_local_candidates: false\n      advert_relays: [\"wss://relay.primal.net\", \"wss://relay.btcforplebs.com\"]\n      dm_relays: [\"wss://relay.primal.net\", \"wss://relay.btcforplebs.com\"]\ndns:\n  enabled: false\ntransports:\n  udp:\n    bind_addr: \"0.0.0.0:0\"\n    advertise_on_nostr: true\n    public: false\npeers: []\n".to_string()
     };
     let (tx, rx) = channel::<Vec<u8>>();
     let node = FipsNode::start(&generate_nsec(), &yaml, Box::new(move |p: &[u8]| {

@@ -13,7 +13,8 @@ object NodeConfig {
      * fixed port on a phone), Nostr rendezvous on the starter relays, and
      * `policy: open`: the node finds other FIPS nodes advertising on those
      * relays by itself, so it has peers with zero setup and no seed address
-     * baked in. The node key is never in here; it goes beside the config.
+     * baked in. LAN addresses are not shared (`share_local_candidates:
+     * false`): with `policy: open` they would go to any advertiser. The node key is never in here; it goes beside the config.
      */
     val STARTER_YAML: String = """
         |node:
@@ -25,7 +26,7 @@ object NodeConfig {
         |      enabled: true
         |      advertise: true
         |      policy: open
-        |      share_local_candidates: true
+        |      share_local_candidates: false
         |      advert_relays: [${STARTER_RELAYS.joinToString(", ") { "\"$it\"" }}]
         |      dm_relays: [${STARTER_RELAYS.joinToString(", ") { "\"$it\"" }}]
         |dns:

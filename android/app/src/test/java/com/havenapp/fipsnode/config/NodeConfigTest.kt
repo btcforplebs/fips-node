@@ -37,6 +37,13 @@ class NodeConfigTest {
     }
 
     @Test
+    fun starterDoesNotShareLocalAddresses() {
+        // Tron's review: a phone should not publish its LAN addresses to public relays.
+        assertTrue(NodeConfig.STARTER_YAML.contains("share_local_candidates: false"))
+        assertFalse(NodeConfig.STARTER_YAML.contains("share_local_candidates: true"))
+    }
+
+    @Test
     fun starterIsLeafOnlyRandomPortAndFindsPeersByItself() {
         val y = NodeConfig.STARTER_YAML
         assertTrue(y.contains("  leaf_only: true\n"))

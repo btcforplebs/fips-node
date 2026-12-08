@@ -14,6 +14,7 @@ import android.net.VpnService
 import android.os.Build
 import android.system.OsConstants
 import com.havenapp.fipsnode.config.NodeConfig
+import com.havenapp.fipsnode.key.LegacyKeyMigration
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,8 +47,12 @@ class FipsVpnService : VpnService() {
         _error.value = null
         worker = Thread({
             val err = try {
-                AppFiles.migrateLegacyKey(this)
-                val nsec = AppFiles.keyStore(this).loadOrGenerate().nsec
+                val keys = AppFiles.keyStore(this)
+                AppFiles.migrationProblem?.let { error(it) }
+                if (AppFiles.migration == LegacyKeyMigration.Result.KEPT_BOTH) {
+                    error("Two node keys were found. Choose one under Advanced, Node key.")
+                }
+                val nsec = keys.loadOrGenerate().nsec
                 val yaml = AppFiles.configStore(this).load()
                 NodeConfig.problem(yaml)?.let { error(it) }
                 val address = FipsNative.address(nsec) ?: error("bad mesh key")

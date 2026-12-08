@@ -16,6 +16,7 @@ use jni::objects::{JClass, JString};
 use jni::sys::{jint, jlong, jstring};
 
 use fd_tun::FdNode;
+use zeroize::Zeroizing;
 
 static NODE: Mutex<Option<FdNode>> = Mutex::new(None);
 
@@ -75,7 +76,7 @@ pub extern "system" fn Java_com_havenapp_fipsnode_FipsNative_generateNsec(mut en
 /// The npub for a key, or null if it is not a valid nsec.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_havenapp_fipsnode_FipsNative_npub(mut env: JNIEnv, _: JClass, nsec: JString) -> jstring {
-    let nsec = get(&mut env, &nsec).unwrap_or_default();
+    let nsec = Zeroizing::new(get(&mut env, &nsec).unwrap_or_default());
     let v = guarded(None, move || fipsnode::npub_of(&nsec).ok());
     put(&mut env, v)
 }
@@ -84,7 +85,7 @@ pub extern "system" fn Java_com_havenapp_fipsnode_FipsNative_npub(mut env: JNIEn
 /// before the node starts. Null if not a valid nsec.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_havenapp_fipsnode_FipsNative_address(mut env: JNIEnv, _: JClass, nsec: JString) -> jstring {
-    let nsec = get(&mut env, &nsec).unwrap_or_default();
+    let nsec = Zeroizing::new(get(&mut env, &nsec).unwrap_or_default());
     let v = guarded(None, move || fipsnode::address_of(&nsec).ok().map(|a| a.to_string()));
     put(&mut env, v)
 }
@@ -111,7 +112,8 @@ pub extern "system" fn Java_com_havenapp_fipsnode_FipsNative_start(
     fd: jint,
 ) -> jstring {
     init_logging();
-    let nsec = get(&mut env, &nsec).unwrap_or_default();
+    // Our copy is wiped on drop; the JVM's String is the caller's to drop.
+    let nsec = Zeroizing::new(get(&mut env, &nsec).unwrap_or_default());
     let yaml = get(&mut env, &yaml).unwrap_or_default();
     let v = guarded(Some("internal error".into()), move || {
         let mut slot = node();

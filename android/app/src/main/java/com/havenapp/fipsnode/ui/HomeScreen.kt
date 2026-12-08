@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.havenapp.fipsnode.AppFiles
 import com.havenapp.fipsnode.FipsNative
 import com.havenapp.fipsnode.FipsVpnService
 import com.havenapp.fipsnode.NodeStatus
@@ -41,6 +42,14 @@ fun HomeScreen(onToggle: (Boolean) -> Unit, onAdvanced: () -> Unit) {
     val error by FipsVpnService.error.collectAsState()
     val status = rememberNodeStatus()
     val on = state != FipsVpnService.State.OFF
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // Opening the app runs the key migration, so two keys are flagged before the first start.
+    val keyIssue = remember(state) {
+        AppFiles.keyStore(context)
+        AppFiles.migrationProblem
+            ?: if (AppFiles.migration == com.havenapp.fipsnode.key.LegacyKeyMigration.Result.KEPT_BOTH)
+                "Two node keys were found. Choose one under Advanced, Node key." else null
+    }
 
     Column(
         Modifier.fillMaxSize().systemBarsPadding().padding(24.dp),
@@ -71,7 +80,7 @@ fun HomeScreen(onToggle: (Boolean) -> Unit, onAdvanced: () -> Unit) {
             fontSize = 22.sp,
             color = if (state == FipsVpnService.State.ON) FipsColors.green else FipsColors.textSecondary,
         )
-        error?.let { Text(it, color = FipsColors.red, modifier = Modifier.padding(top = 8.dp)) }
+        (error ?: keyIssue)?.let { Text(it, color = FipsColors.red, modifier = Modifier.padding(top = 8.dp)) }
         Spacer(Modifier.weight(1f))
         StatusPanel(status)
         Spacer(Modifier.height(16.dp))
