@@ -9,6 +9,13 @@ class NodeKeyEditor(private val store: NodeKeyStore, private val onChange: () ->
     var pending: NodeKey? = null
         private set
 
+    /**
+     * True while [pending] would write over a key that can never be read again
+     * (its Keystore key is gone), so the confirm says that instead.
+     */
+    var replacingLostKey = false
+        private set
+
     /** The last thing to tell the user, or null. */
     var message: String? = null
         private set
@@ -38,6 +45,7 @@ class NodeKeyEditor(private val store: NodeKeyStore, private val onChange: () ->
     fun confirmReplace() {
         val key = pending ?: return
         pending = null
+        replacingLostKey = false
         try {
             store.save(key)
             message = null
@@ -49,14 +57,24 @@ class NodeKeyEditor(private val store: NodeKeyStore, private val onChange: () ->
 
     fun cancelReplace() {
         pending = null
+        replacingLostKey = false
     }
 
     private fun propose(key: NodeKey) {
         // A failed read is not "no key": do not write over what may be there.
+        // The one exception: the Keystore key that wrapped it is gone, so that
+        // key can never be read again. Then a confirmed replace is the only way
+        // out short of clearing the app's data (Tron, b81e7e2).
         val saved = try {
             store.load()
         } catch (e: NodeKeyStoreException) {
-            message = e.message
+            if (!e.keyGone) {
+                message = e.message
+                return
+            }
+            replacingLostKey = true
+            message = null
+            pending = key
             return
         }
         if (key == saved) {

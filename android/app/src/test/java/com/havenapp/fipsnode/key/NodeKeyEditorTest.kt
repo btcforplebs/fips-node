@@ -96,4 +96,32 @@ class NodeKeyEditorTest {
         wrapper.broken = false
         assertEquals(saved, store().load())
     }
+
+    @Test
+    fun aDamagedKeyStillRefusesEveryReplace() {
+        val editor = editor()
+        editor.current()
+        wrapper.broken = true
+        editor.generate()
+        assertNull("a read that may recover is never written over", editor.pending)
+        assertNotNull(editor.message)
+    }
+
+    @Test
+    fun aKeyWhoseLockIsGoneCanBeReplacedAfterAConfirm() {
+        val editor = editor()
+        val old = editor.current()
+        wrapper.keyGone = true
+        assertNull("still no silent new key", editor.current())
+        assertEquals(NodeKeyStore.KEY_GONE, editor.message)
+        editor.generate()
+        assertNotNull(editor.pending)
+        assertEquals(true, editor.replacingLostKey)
+        editor.confirmReplace()
+        val now = store().load()
+        assertNotNull(now)
+        assertNotEquals(old, now)
+        assertEquals(false, editor.replacingLostKey)
+        assertEquals(1, changes)
+    }
 }

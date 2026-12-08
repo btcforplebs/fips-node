@@ -18,7 +18,7 @@ class KeystoreWrapper(private val alias: String = "fipsnode.node-key.wrap") : Ke
     private fun key(create: Boolean): SecretKey {
         val store = KeyStore.getInstance(PROVIDER).apply { load(null) }
         (store.getKey(alias, null) as? SecretKey)?.let { return it }
-        check(create) { "the Keystore key for the node key is gone" }
+        if (!create) throw WrapKeyGoneException()
         val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)

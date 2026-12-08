@@ -16,8 +16,9 @@ publish it.
   hands its TUN fd to Rust, and Rust reads and writes it, so no packet
   crosses JNI.
 - `android/`: the app (Kotlin, Compose).
-  - `FipsVpnService`: a VPN for `fd00::/8` only. The app is left out of
-    its own VPN, and IPv4 is left alone.
+  - `node/`: `MeshTunnelService`, a VPN for `fd00::/8` only (`TunnelPlan`:
+    the app is left out of its own VPN, IPv4 bypasses it, MTU 1280). Starts
+    and stops run in order on one thread. `Node` is the switch state.
   - `key/`: the node key, wrapped by an Android Keystore AES-GCM key and
     kept in no-backup storage. A failed read is an error and never a new
     key. The key can be shown, imported or replaced, each behind a confirm.
@@ -25,11 +26,23 @@ publish it.
   - `config/`: the starter YAML and the rules. The rules refuse damus and
     nos.lol and any nsec in the YAML. Rust enforces the same rules again at
     start (`rust/src/rules.rs`).
-  - `ui/`: one screen per file.
+  - `ui/`: Home (one big switch, a glowing 3D mesh behind it when on, real
+    stats only, no title text), Advanced, Node key. `Look.kt` holds the
+    colors, `MeshBackdrop.kt` the mesh (a port of the iOS one: 30 fps cap,
+    stops when off, in the background or with animations off).
+  - `nearby/` (Tara's module): "Find phones nearby", off by default.
+    `MeshTunnelService` starts `NearbyRunner` once the node is up and stops
+    it before the node stops; `NearbySwitch` sits on Home. It dials only
+    through `FipsNative.connectLocal` (Rust allows private/link-local IPv4).
+  - The icon is the FIPS logo (https://fips.network/fips_logo.png) on its
+    own navy, as an adaptive icon; the status bar uses a one-color mesh mark.
   - Most of `key/`, `config/` and the node key screen come from Tidy's
     duplicate (`fips-node-android-tidy` c2f8da8), with Tidy's tests.
-- Colors are fips.network with gray panels. They are the same tokens as
-  Tory's `FipsNodeTheme.swift`.
+- Colors are the iOS app's (Tory's `FipsNodeTheme.swift`): page #0d1117,
+  panels #151525, cyan #5ab7e0, bright cyan #a8e0f5, green only for On.
+- The Gradle build, VpnService, screens and icon were written fresh in
+  December 2026 (`tal/android-shell`); nothing from earlier scaffolding is
+  left.
 
 ## Build
 
@@ -115,21 +128,13 @@ A3 removed it because it posts the phone's public IP:port on the relays.
   upstream's `leaf_only` shapes only the bloom filter (issue #216), so an
   open node would also carry strangers' traffic.
 - **`.fips` names do not resolve.** The engine's DNS listens on `[::1]:5354`
-  inside the app, and the VPN sets no DNS server. k0sti's TUN-level DNS
-  intercept is the model for doing this later.
+  inside the app, and the VPN sets no DNS server. A TUN-level DNS
+  intercept would need building here.
 - **TCP MSS is not clamped.** The VPN MTU is 1280, so local TCP fits, but
   fipsnode clamps only held SYNs.
 - No always-on VPN or boot start, no battery work, and no
   real-phone run yet (emulator only). There is no release signing; it is
   debug builds only.
-
-## Credits
-
-Started from [k0sti/fips-android](https://github.com/k0sti/fips-android)
-(MIT, © 2026 Kosti; `LICENSE.k0sti-fips-android`): the Gradle and Compose
-scaffolding, the VpnService shape (VPN first, the app excluded from its own
-VPN, fd handed to Rust), and the icon. Its UniFFI layer and its April FIPS
-fork are replaced by fipsnode.
 
 ## Nearby (module `android/nearby`)
 
