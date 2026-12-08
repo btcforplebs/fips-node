@@ -57,7 +57,7 @@ advert, so it also finds Nostr Vault phones on iOS and Android.
    // handleAppMessage, first line:
    if nearby.handle(messageData, reply: completionHandler) { return }
    ```
-4. App: `NearbyModel(send:)` over TunnelSource's sendProviderMessage (raw
+4. (Waits for Tao's home in S2; steps 1-3 landed on fips-node-ios-tal-nearby.) App: `NearbyModel(send:)` over TunnelSource's sendProviderMessage (raw
    bytes; NearbyReply comes back), and `NearbySwitch(model:)` on the home
    screen. Home is FipsNodeStatus's PowerHomeView, so it needs a slot there
    (for example `FipsNodeStatusRoot(source:, homeAccessory:)`).
