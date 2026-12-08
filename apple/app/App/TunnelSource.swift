@@ -1,0 +1,190 @@
+import Foundation
+import NetworkExtension
+import FipsNodeStatus
+
+enum TunnelSourceError: LocalizedError {
+    case notConnected, timeout, permission, reply(String), stopped(String)
+    var errorDescription: String? {
+        switch self {
+        case .notConnected: return "The node isn't running."
+        case .timeout: return "The node took too long to answer."
+        case .permission: return "FIPS needs the VPN permission to run. Allow it in the prompt, or in Settings > VPN."
+        case .reply(let s): return s
+        case .stopped(let s): return s
+        }
+    }
+}
+
+/// Tao's StatusSource, answered by the tunnel extension over
+/// sendProviderMessage, and the on/off switch over NETunnelProviderManager.
+///
+/// The VPN profile is saved only when the switch is first turned on, so the
+/// first launch is: one switch, the system VPN prompt, FIPS on.
+@MainActor
+final class TunnelSource: StatusSource {
+    private var manager: NETunnelProviderManager?
+    private var loaded = false
+    private var lastLogged: NEVPNStatus?
+    /// The node YAML the next start uses.
+    private let yaml: () -> String
+
+    init(yaml: @escaping () -> String) { self.yaml = yaml }
+
+    // MARK: StatusSource
+
+    func nodeStatusJSON() async throws -> Data {
+        await loadIfNeeded()
+        guard let c = manager?.connection else { return Data(#"{"running":false}"#.utf8) }
+        if c.status != lastLogged {
+            lastLogged = c.status
+            var why = ""
+            if c.status == .disconnected {
+                do { try await c.fetchLastDisconnectError() } catch { why = " last error: \(error.localizedDescription)" }
+            }
+            Probe.log("vpn status \(c.status.rawValue)\(why)")
+        }
+        switch c.status {
+        case .connected:
+            let data = try await ask(TunnelRequest(kind: .status))
+            Self.mirror(data)
+            return data
+        case .connecting, .disconnecting, .reasserting:
+            return Data(#"{"running":false,"busy":true}"#.utf8)
+        default:
+            return Data(#"{"running":false}"#.utf8)
+        }
+    }
+
+    func control(_ command: String) async throws -> Data {
+        try await ask(TunnelRequest(kind: .control, command: command))
+    }
+
+    func logTail(maxLines: Int) async throws -> [String] {
+        let data = try await ask(TunnelRequest(kind: .log, maxLines: maxLines))
+        return try JSONDecoder().decode([String].self, from: data)
+    }
+
+    func memoryJSON() async throws -> Data? {
+        try await ask(TunnelRequest(kind: .memory))
+    }
+
+    func setRunning(_ on: Bool) async throws {
+        if on { try await turnOn() } else { try await turnOff() }
+    }
+
+    // MARK: Config
+
+    /// Push a new YAML into the saved profile (applies at the next start).
+    func configChanged() async {
+        await loadIfNeeded()
+        guard let m = manager else { return } // no profile yet: the first start writes it
+        configure(m)
+        try? await m.saveToPreferences()
+    }
+
+    /// Stop and start again, for a new node key.
+    func restartIfRunning() async {
+        await loadIfNeeded()
+        guard manager?.connection.status == .connected else { return }
+        try? await turnOff()
+        try? await turnOn()
+    }
+
+    // MARK: Private
+
+    /// The last status in Documents/last_status.json, so a dev can pull it
+    /// with `devicectl device copy from` (no secrets: npub, address, counters).
+    private static func mirror(_ data: Data) {
+        guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        try? data.write(to: dir.appendingPathComponent("last_status.json"), options: .atomic)
+    }
+
+    private func loadIfNeeded() async {
+        guard !loaded else { return }
+        loaded = true
+        let all = (try? await NETunnelProviderManager.loadAllFromPreferences()) ?? []
+        manager = all.first { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == FipsNodeShared.tunnelBundle }
+        Probe.log("vpn profiles \(all.count), ours enabled=\(manager?.isEnabled.description ?? "none") onDemand=\(manager?.isOnDemandEnabled.description ?? "-")")
+    }
+
+    private func configure(_ m: NETunnelProviderManager) {
+        let proto = (m.protocolConfiguration as? NETunnelProviderProtocol) ?? NETunnelProviderProtocol()
+        proto.providerBundleIdentifier = FipsNodeShared.tunnelBundle
+        proto.serverAddress = "FIPS mesh"
+        proto.providerConfiguration = [FipsNodeShared.yamlKey: yaml()]
+        m.protocolConfiguration = proto
+        m.localizedDescription = "FIPS Node (beta)"
+    }
+
+    private func turnOn() async throws {
+        // Last line of defence: never start on a config that advertises.
+        if let rule = ConfigRules.problem(yaml()) { throw TunnelSourceError.reply(rule) }
+        await loadIfNeeded()
+        let m = manager ?? NETunnelProviderManager()
+        configure(m)
+        m.isEnabled = true
+        // Keep the node up all day: iOS brings the tunnel back on any network.
+        let rule = NEOnDemandRuleConnect()
+        rule.interfaceTypeMatch = .any
+        m.onDemandRules = [rule]
+        m.isOnDemandEnabled = true
+        do {
+            try await m.saveToPreferences() // first time: the system VPN prompt
+        } catch let e as NSError where e.domain == NEVPNErrorDomain && e.code == NEVPNError.configurationReadWriteFailed.rawValue {
+            throw TunnelSourceError.permission
+        }
+        try await m.loadFromPreferences()
+        manager = m
+        if m.connection.status != .connected {
+            try m.connection.startVPNTunnel()
+        }
+        try await wait(for: .connected, on: m)
+    }
+
+    private func turnOff() async throws {
+        await loadIfNeeded()
+        guard let m = manager else { return }
+        m.isOnDemandEnabled = false
+        try? await m.saveToPreferences()
+        m.connection.stopVPNTunnel()
+        try await wait(for: .disconnected, on: m)
+    }
+
+    /// Waits for the VPN status (FipsNodeStart can take up to ~30 s).
+    private func wait(for target: NEVPNStatus, on m: NETunnelProviderManager) async throws {
+        var sawProgress = false
+        for _ in 0..<90 {
+            let s = m.connection.status
+            if s == target { return }
+            if s == .connecting || s == .disconnecting || s == .reasserting { sawProgress = true }
+            if target == .connected, sawProgress, s == .disconnected || s == .invalid {
+                var why = "The node stopped while starting."
+                do { try await m.connection.fetchLastDisconnectError() } catch { why = error.localizedDescription }
+                throw TunnelSourceError.stopped(why)
+            }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        throw TunnelSourceError.timeout
+    }
+
+    private func ask(_ req: TunnelRequest) async throws -> Data {
+        await loadIfNeeded()
+        guard let session = manager?.connection as? NETunnelProviderSession, session.status == .connected else {
+            throw TunnelSourceError.notConnected
+        }
+        let msg = try JSONEncoder().encode(req)
+        let data: Data = try await withCheckedThrowingContinuation { cont in
+            do {
+                try session.sendProviderMessage(msg) { reply in
+                    if let reply { cont.resume(returning: reply) } else { cont.resume(throwing: TunnelSourceError.timeout) }
+                }
+            } catch {
+                cont.resume(throwing: error)
+            }
+        }
+        if let e = try? JSONDecoder().decode(TunnelErrorReply.self, from: data) {
+            throw TunnelSourceError.reply(e.error)
+        }
+        return data
+    }
+}
