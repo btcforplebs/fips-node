@@ -38,7 +38,7 @@ class MeshTunnelService : VpnService() {
     private var watching: ConnectivityManager.NetworkCallback? = null
 
     /** Find phones nearby (module :nearby): runs with the node, idle while its own switch is off. No FGS of its own. */
-    private val nearby by lazy { NearbyRunner(this, FipsControlEngine(FipsNative::statusJson, FipsNative::control)) }
+    private val nearby by lazy { NearbyRunner(this, FipsControlEngine(FipsNative::statusJson, FipsNative::control, FipsNative::connectLocal)) }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_OFF) {

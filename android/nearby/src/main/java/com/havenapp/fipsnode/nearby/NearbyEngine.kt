@@ -31,18 +31,21 @@ interface NearbyEngine {
 }
 
 /**
- * [NearbyEngine] over fipsnode's two JNI calls, so the hook is two function references:
- * `FipsControlEngine(FipsNative::statusJson, FipsNative::control)`.
+ * [NearbyEngine] over fipsnode's JNI calls, so the hook is three function references:
+ * `FipsControlEngine(FipsNative::statusJson, FipsNative::control, FipsNative::connectLocal)`.
  *
  * - [statusJson]: fipsnode's status JSON (`running`, `npub`).
  * - [control]: `control(command, paramsJson, timeoutMs)`, answering `{"ok":true,"data":…}` or `{"ok":false,…}`.
- *   Uses `show_transports`, `show_peers` and `connect` (all on fipsnode's allow-list).
+ *   Uses `show_transports` and `show_peers`.
+ * - [connect]: `connectLocal(npub, address, timeoutMs)`, same answer shape. Rust refuses any address but a private or
+ *   link-local IPv4 again, so a nearby dial never reaches the plain `connect`.
  *
- * [connectLocal] refuses any address that can leave the local link ([NearbyAddress.isNearby]) before the node sees it.
+ * [connectLocal] refuses any address that can leave the local link ([NearbyAddress.isNearby]) before Rust sees it.
  */
 class FipsControlEngine(
     private val statusJson: () -> String,
     private val control: (String, String?, Long) -> String,
+    private val connect: (String, String, Long) -> String,
 ) : NearbyEngine {
 
     override fun meshNpub(): String? {
@@ -57,10 +60,7 @@ class FipsControlEngine(
 
     override fun connectLocal(npub: String, address: String): Boolean {
         if (!NearbyAdvert.isNpub(npub) || !NearbyAddress.isNearby(address)) return false
-        val params = JsonObject(
-            mapOf("npub" to JsonPrimitive(npub), "address" to JsonPrimitive(address), "transport" to JsonPrimitive("udp")),
-        )
-        return data(control("connect", params.toString(), 10_000)) != null
+        return data(connect(npub, address, 10_000)) != null
     }
 
     companion object {
