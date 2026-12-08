@@ -38,4 +38,27 @@ class NodeStatusTest {
         assertEquals("npub1short", NodeStatus.short("npub1short"))
     }
 
+    @Test fun linkedPeersBytesAndBestRoundTrip() {
+        val s = NodeStatus.parse(
+            """{"running":true,"uptime_s":5,"bytes_to_mesh":2048,"bytes_from_mesh":4096}""",
+            """{"ok":true,"data":{"peers":[
+                {"node_addr":"a","npub":"npub1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","connectivity":"connected","mmp":{"srtt_ms":31.5}},
+                {"node_addr":"b","display_name":"mac","connectivity":"connected","mmp":{"srtt_ms":4.2}},
+                {"node_addr":"c","connectivity":"stale","mmp":{"srtt_ms":1.0}}]}}""",
+        )
+        assertEquals(3, s.peers)
+        assertEquals(2, s.linkedPeers)
+        assertEquals(4.2, s.bestRttMs!!, 0.0)
+        assertEquals("mac", s.bestRttPeer)
+        assertEquals(2048L, s.bytesToMesh)
+        assertEquals(4096L, s.bytesFromMesh)
+    }
+
+    @Test fun missingNumbersStayMissing() {
+        val s = NodeStatus.parse("""{"running":true}""", """{"ok":true,"data":{"peers":[{"connectivity":"connected"}]}}""")
+        assertNull(s.bytesToMesh)
+        assertNull(s.bestRttMs)
+        assertEquals(1, s.linkedPeers)
+        assertNull(NodeStatus.parse("""{"running":true}""").linkedPeers)
+    }
 }

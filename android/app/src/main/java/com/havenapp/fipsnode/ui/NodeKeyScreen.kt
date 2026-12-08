@@ -23,7 +23,7 @@ import com.havenapp.fipsnode.key.LegacyKeyMigration
 import androidx.compose.ui.unit.sp
 import com.havenapp.fipsnode.AppFiles
 import com.havenapp.fipsnode.FipsNative
-import com.havenapp.fipsnode.FipsVpnService
+import com.havenapp.fipsnode.node.Node
 import com.havenapp.fipsnode.key.NodeKeyEditor
 
 /**
@@ -48,7 +48,7 @@ fun NodeKeyScreen(onBack: () -> Unit) {
     val oldNpub = remember(tick) {
         if (twoKeys) LegacyKeyMigration.oldKey(AppFiles.legacyKeyFile(context))?.let { FipsNative.npub(it.nsec) } else null
     }
-    val running = FipsVpnService.state.collectAsState().value != FipsVpnService.State.OFF
+    val running = Node.phase.collectAsState().value != Node.Phase.OFF
 
     // No screenshots or screen recording while the secret is on screen.
     DisposableEffect(revealed != null) {
@@ -61,7 +61,7 @@ fun NodeKeyScreen(onBack: () -> Unit) {
     key(tick) {
         Page("Node key", onBack) {
             Panel("This node") {
-                Text(npub ?: "The node key cannot be read right now.", fontFamily = FipsColors.mono, color = FipsColors.textPrimary, fontSize = 13.sp)
+                Text(npub ?: "The node key cannot be read right now.", fontFamily = Look.mono, color = Look.textPrimary, fontSize = 13.sp)
                 Note("The node key is this device's name on the mesh. It was made for you and is kept on this device only, wrapped by Android Keystore. It is not your Nostr account key. Never paste an account key here.")
                 if (running && version > 0) Note("Turn FIPS off and on to use the new key.")
             }
@@ -71,18 +71,18 @@ fun NodeKeyScreen(onBack: () -> Unit) {
             if (twoKeys) {
                 Panel("Two node keys were found") {
                     Note("This phone has the key from the first beta and a newer one. FIPS stays off until you choose. The other key is deleted.")
-                    Text("First beta: ${oldNpub ?: "?"}", fontFamily = FipsColors.mono, color = FipsColors.textPrimary, fontSize = 13.sp)
-                    Text("Newer: ${npub ?: "?"}", fontFamily = FipsColors.mono, color = FipsColors.textPrimary, fontSize = 13.sp)
+                    Text("First beta: ${oldNpub ?: "?"}", fontFamily = Look.mono, color = Look.textPrimary, fontSize = 13.sp)
+                    Text("Newer: ${npub ?: "?"}", fontFamily = Look.mono, color = Look.textPrimary, fontSize = 13.sp)
                     TextButton(onClick = { askSettle = "old" }) { Text("Keep the first beta key") }
                     TextButton(onClick = { askSettle = "new" }) { Text("Keep the newer key") }
-                    settleNote?.let { Text(it, color = FipsColors.red, fontSize = 13.sp) }
+                    settleNote?.let { Text(it, color = Look.red, fontSize = 13.sp) }
                 }
             }
 
             Panel("Show the node key") {
                 val secret = revealed
                 if (secret != null) {
-                    Text(secret, fontFamily = FipsColors.mono, color = FipsColors.textPrimary, fontSize = 13.sp)
+                    Text(secret, fontFamily = Look.mono, color = Look.textPrimary, fontSize = 13.sp)
                     TextButton(onClick = { copySecret(context, secret) }) { Text("Copy") }
                     TextButton(onClick = { revealed = null }) { Text("Hide") }
                 } else {
@@ -100,17 +100,17 @@ fun NodeKeyScreen(onBack: () -> Unit) {
                     // A password field: the keyboard does not learn or suggest the key, and it is not shown.
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
                     visualTransformation = PasswordVisualTransformation(),
-                    textStyle = TextStyle(fontFamily = FipsColors.mono, fontSize = 13.sp, color = FipsColors.textPrimary),
+                    textStyle = TextStyle(fontFamily = Look.mono, fontSize = 13.sp, color = Look.textPrimary),
                 )
                 Button(enabled = pasted.isNotBlank(), onClick = { editor.import(pasted); pasted = ""; tick++ }) { Text("Import") }
                 Note("Importing gives this device that node's name, so devices paired with it still know it.")
             }
 
             Panel {
-                TextButton(onClick = { editor.generate(); tick++ }) { Text("Make a new node key", color = FipsColors.red) }
+                TextButton(onClick = { editor.generate(); tick++ }) { Text("Make a new node key", color = Look.red) }
             }
 
-            editor.message?.let { Text(it, color = FipsColors.red, fontSize = 13.sp) }
+            editor.message?.let { Text(it, color = Look.red, fontSize = 13.sp) }
         }
 
         askSettle?.let { which ->
@@ -129,7 +129,7 @@ fun NodeKeyScreen(onBack: () -> Unit) {
                             null
                         } catch (e: Exception) { e.message }
                         tick++
-                    }) { Text("Keep it", color = FipsColors.red) }
+                    }) { Text("Keep it", color = Look.red) }
                 },
                 dismissButton = { TextButton(onClick = { askSettle = null }) { Text("Cancel") } },
             )
@@ -140,7 +140,7 @@ fun NodeKeyScreen(onBack: () -> Unit) {
                 onDismissRequest = { askShow = false },
                 title = { Text("Show the node key?") },
                 text = { Text("Anyone who sees it can act as this node. Make sure nobody is looking at your screen.") },
-                confirmButton = { TextButton(onClick = { askShow = false; revealed = current?.nsec }) { Text("Show", color = FipsColors.red) } },
+                confirmButton = { TextButton(onClick = { askShow = false; revealed = current?.nsec }) { Text("Show", color = Look.red) } },
                 dismissButton = { TextButton(onClick = { askShow = false }) { Text("Cancel") } },
             )
         }
@@ -149,7 +149,7 @@ fun NodeKeyScreen(onBack: () -> Unit) {
                 onDismissRequest = { editor.cancelReplace(); tick++ },
                 title = { Text("Replace this node's key?") },
                 text = { Text("The node gets a new name. Devices paired with the old one must pair again. The old key is gone unless you saved it.") },
-                confirmButton = { TextButton(onClick = { editor.confirmReplace(); revealed = null; tick++ }) { Text("Replace", color = FipsColors.red) } },
+                confirmButton = { TextButton(onClick = { editor.confirmReplace(); revealed = null; tick++ }) { Text("Replace", color = Look.red) } },
                 dismissButton = { TextButton(onClick = { editor.cancelReplace(); tick++ }) { Text("Cancel") } },
             )
         }
