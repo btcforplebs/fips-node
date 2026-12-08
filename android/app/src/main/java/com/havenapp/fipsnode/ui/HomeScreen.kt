@@ -14,6 +14,8 @@ import com.havenapp.fipsnode.AppFiles
 import com.havenapp.fipsnode.FipsNative
 import com.havenapp.fipsnode.FipsVpnService
 import com.havenapp.fipsnode.NodeStatus
+import com.havenapp.fipsnode.nearby.NearbyColors
+import com.havenapp.fipsnode.nearby.NearbySwitch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -89,6 +91,13 @@ fun HomeScreen(onToggle: (Boolean) -> Unit, onAdvanced: () -> Unit) {
         }
         (error ?: keyIssue)?.let { Text(it, color = FipsColors.red, modifier = Modifier.padding(top = 8.dp)) }
         Spacer(Modifier.weight(1f))
+        Panel {
+            NearbySwitch(
+                nodeOn = state == FipsVpnService.State.ON,
+                colors = NearbyColors(FipsColors.textPrimary, FipsColors.textSecondary, FipsColors.green, FipsColors.panel, FipsColors.border),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
         StatusPanel(status)
         Spacer(Modifier.height(16.dp))
         TextButton(onClick = onAdvanced) { Text("Advanced", color = FipsColors.gold) }

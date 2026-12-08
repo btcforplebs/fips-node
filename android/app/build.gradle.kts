@@ -46,6 +46,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":nearby"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.compose.bom))

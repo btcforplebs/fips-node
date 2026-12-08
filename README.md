@@ -130,3 +130,21 @@ Started from [k0sti/fips-android](https://github.com/k0sti/fips-android)
 scaffolding, the VpnService shape (VPN first, the app excluded from its own
 VPN, fd handed to Rust), and the icon. Its UniFFI layer and its April FIPS
 fork are replaced by fipsnode.
+
+## Nearby (module `android/nearby`)
+
+"Find phones nearby" on Home, off by default, with the line "Nearby devices
+can see this device is here." Ported from Nostr Vault's Android lanes L1-L4
+(Wi-Fi Direct, and DNS-SD `_fips._udp` on one Wi-Fi or a hotspot). No
+Bluetooth: the config rules run UDP only.
+
+- Local link only. The advert carries the mesh npub, `v` and the UDP port,
+  never an IP, never an account key, and nothing goes on a relay. Dials only
+  private or link-local IPv4 (`NearbyAddress`); addresses are never logged.
+- The hook is two lines in the service that runs the node:
+  `NearbyRunner(this, FipsControlEngine(FipsNative::statusJson, FipsNative::control))`,
+  `start()` once the node is up, `stop()` when it stops. It uses fipsnode's
+  `show_transports`, `show_peers` and `connect`; no Rust change. UI:
+  `NearbySwitch(nodeOn, colors)`.
+- Records with a `scope` TXT key (upstream LAN rendezvous overlays) are
+  skipped. Keep `node.rendezvous.lan` off: this module is the LAN advert.

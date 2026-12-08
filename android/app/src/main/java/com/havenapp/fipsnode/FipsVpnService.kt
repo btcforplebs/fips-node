@@ -16,6 +16,8 @@ import android.system.OsConstants
 import com.havenapp.fipsnode.config.NodeConfig
 import com.havenapp.fipsnode.config.NodeSettings
 import com.havenapp.fipsnode.key.LegacyKeyMigration
+import com.havenapp.fipsnode.nearby.FipsControlEngine
+import com.havenapp.fipsnode.nearby.NearbyRunner
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +31,8 @@ class FipsVpnService : VpnService() {
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var worker: Thread? = null
+    /** Find phones nearby (module :nearby). Runs with the node; does nothing while its switch is off. */
+    private val nearby by lazy { NearbyRunner(this, FipsControlEngine(FipsNative::statusJson, FipsNative::control)) }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -77,6 +81,7 @@ class FipsVpnService : VpnService() {
             if (err == null) {
                 _state.value = State.ON
                 watchNetwork()
+                nearby.start()
                 Log.i(TAG, "node up")
             } else {
                 Log.w(TAG, "start failed: $err")
@@ -91,6 +96,7 @@ class FipsVpnService : VpnService() {
 
     private fun stopNode() {
         worker?.join(35_000)
+        nearby.stop()
         unwatchNetwork()
         FipsNative.stop()
         _state.value = State.OFF
