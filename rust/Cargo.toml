@@ -1,0 +1,35 @@
+[package]
+name = "fipsnode"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# A whole FIPS node for the standalone iOS app's packet tunnel: started from a
+# YAML string and a mesh key, packets in and out over a C callback and a C
+# call (the tunnel owns the TUN), status JSON, and a pass-through for the
+# node's read-only `show_*` queries and `connect`. C ABI in include/fipsnode.h.
+#
+# Cut down from Nostr Vault's fips-v2-android (lib nvfips): no smoltcp stack,
+# no ingress/export, no strangers' door, no browser relay link, no Nearby.
+[lib]
+name = "fipsnode"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+# Same pin as Nostr Vault (btcforplebs/fips branch nv/master = upstream
+# jmcorgan/fips master of 2026-12-03 + the NV patches). The patches this lib
+# needs: D (app-owned TUN builds on iOS) and B (in-process control handle).
+fips = { package = "fips-mesh", git = "https://github.com/btcforplebs/fips", rev = "22897aa7" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+zeroize = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[profile.release]
+lto = "thin"
+strip = true
