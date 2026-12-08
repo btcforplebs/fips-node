@@ -24,12 +24,17 @@ final class AppModel {
     var yaml: String {
         didSet {
             guard yaml != oldValue else { return }
-            configProblem = ConfigRules.problem(yaml)
-            guard configProblem == nil else { return }
-            NodeConfig.save(yaml)
-            savedYAML = yaml
-            pushConfig()
+            check()
         }
+    }
+
+    /// Save + hand to the tunnel only a config that keeps ConfigRules.
+    private func check() {
+        configProblem = ConfigRules.problem(yaml)
+        guard configProblem == nil, yaml != savedYAML else { return }
+        NodeConfig.save(yaml)
+        savedYAML = yaml
+        pushConfig()
     }
     /// The last config that kept the rules: what the node runs.
     private(set) var savedYAML: String
@@ -49,7 +54,15 @@ final class AppModel {
         configProblem = ConfigRules.problem(start)
         source = TunnelSource(yaml: { [weak self] in self?.savedYAML ?? NodeConfig.starterYAML })
         ensureKey()
+        // "Help route for others" writes its flag and the YAML; whichever
+        // lands second, check again so the pair is judged together.
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { if self?.configProblem != nil { self?.check() } }
+        }
     }
+    @ObservationIgnored private var defaultsObserver: NSObjectProtocol?
 
     /// No set-up: the node key is made silently on first run.
     func ensureKey() {

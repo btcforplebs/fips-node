@@ -10,14 +10,19 @@ import Yams
 /// - nothing is advertised: `node.rendezvous.nostr.advertise` and every
 ///   transport's `advertise_on_nostr` / `advertise` are off;
 /// - no LAN addresses shared (`share_local_candidates` off);
-/// - leaf-only; UDP only, on port 0 (a fresh port from the OS each start);
+/// - leaf-only, unless the Advanced switch "Help route for others" is on
+///   (Logen f0b924a5): `node.leaf_only` must equal `!helpRoute`, so the YAML
+///   editor can't turn routing on by itself; UDP only, on port 0;
 /// - no key in the config; never damus or nos.lol.
 enum ConfigRules {
     static let bannedRelayHosts = ["damus.io", "nos.lol"]
+    /// Set only by the settings switch "Help route for others" (default off).
+    static let helpRouteKey = "fipsNode.helpRoute"
+    static var helpRoute: Bool { UserDefaults.standard.bool(forKey: helpRouteKey) }
 
     /// Why `yaml` may not be saved or run, or nil. A YAML that doesn't parse
     /// is left to the schema/engine check, which says why.
-    static func problem(_ yaml: String) -> String? {
+    static func problem(_ yaml: String, helpRoute: Bool = ConfigRules.helpRoute) -> String? {
         let lower = yaml.lowercased()
         if let host = bannedRelayHosts.first(where: { lower.contains($0) }) {
             return "This app does not use \(host). Remove it from the config."
@@ -46,8 +51,12 @@ enum ConfigRules {
         if nostr?["share_local_candidates"]?.bool == true {
             return "This phone doesn't share its local addresses: keep share_local_candidates: false."
         }
-        if root["node"]?["leaf_only"]?.bool != true {
-            return "This phone node must be leaf-only: keep node.leaf_only: true."
+        let leafOnly = root["node"]?["leaf_only"]?.bool ?? false // upstream default: routes
+        if helpRoute, leafOnly {
+            return "Help route for others is on: set node.leaf_only: false, or turn the switch off."
+        }
+        if !helpRoute, !leafOnly {
+            return "This phone stays leaf-only unless Help route for others is on (Advanced): keep node.leaf_only: true."
         }
 
         guard let transports = root["transports"]?.mapping else {
