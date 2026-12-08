@@ -3,8 +3,11 @@ package com.havenapp.fipsnode.key
 import java.io.File
 import java.io.IOException
 
-/** The saved node key could not be read. Nothing was changed. */
-class NodeKeyStoreException(message: String, cause: Throwable? = null) : Exception(message, cause)
+/**
+ * The saved node key could not be read. Nothing was changed. [keyGone]: the
+ * Keystore key that wrapped it is gone, so it can never be read again.
+ */
+class NodeKeyStoreException(message: String, cause: Throwable? = null, val keyGone: Boolean = false) : Exception(message, cause)
 
 /**
  * Keeps the node key in [file], encrypted by [wrapper]. The file belongs in
@@ -21,6 +24,8 @@ class NodeKeyStore(private val file: File, private val wrapper: KeyWrapper) {
         if (!file.exists()) return null
         val nsec = try {
             String(wrapper.unwrap(file.readBytes()), Charsets.UTF_8)
+        } catch (e: WrapKeyGoneException) {
+            throw NodeKeyStoreException(KEY_GONE, e, keyGone = true)
         } catch (e: Exception) {
             throw NodeKeyStoreException("The saved node key cannot be read.", e)
         }
@@ -53,5 +58,9 @@ class NodeKeyStore(private val file: File, private val wrapper: KeyWrapper) {
     fun loadOrGenerate(): NodeKey {
         load()?.let { return it }
         return NodeKey.generate().also { save(it) }
+    }
+
+    companion object {
+        const val KEY_GONE = "Android reset the lock on this node's key, so the old node key cannot be read again. Make a new node key under Advanced, Node key."
     }
 }

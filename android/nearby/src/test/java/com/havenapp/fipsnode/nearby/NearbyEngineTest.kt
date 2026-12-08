@@ -30,6 +30,18 @@ class NearbyEngineTest {
         assertNull(engine("not json").meshNpub())
     }
 
+    @Test fun busyKeepsTheLastAnswerSoLanesStayUp() {
+        var status = """{"running":true,"npub":"$me"}"""
+        val e = FipsControlEngine({ status }, { _, _, _ -> "{}" }, { _, _, _ -> "{}" })
+        assertEquals(me, e.meshNpub())
+        status = """{"running":false,"busy":true}"""
+        assertEquals("a held node lock is not a stop", me, e.meshNpub())
+        status = """{"running":false}"""
+        assertNull(e.meshNpub())
+        status = """{"running":false,"busy":true}"""
+        assertNull("busy after a real stop stays stopped", e.meshNpub())
+    }
+
     @Test fun udpPortIsTheUdpRow() {
         val c = Calls().apply {
             answer = { """{"ok":true,"data":{"transports":[{"type":"tcp","local_addr":"0.0.0.0:9"},{"type":"udp","local_addr":"0.0.0.0:51234"}]}}""" }

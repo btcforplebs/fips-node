@@ -26,12 +26,17 @@ fun rememberNodeStatus(): NodeStatus {
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                status = withContext(Dispatchers.IO) {
+                val next = withContext(Dispatchers.IO) {
                     val s = FipsNative.statusJson()
-                    val running = NodeStatus.parse(s).running
-                    if (!running) NodeStatus.parse(s)
-                    else NodeStatus.parse(s, FipsNative.control("show_peers", null, 1000), FipsNative.control("show_status", null, 1000))
+                    val first = NodeStatus.parse(s)
+                    when {
+                        first.busy -> null
+                        !first.running -> first
+                        else -> NodeStatus.parse(s, FipsNative.control("show_peers", null, 1000), FipsNative.control("show_status", null, 1000))
+                    }
                 }
+                // "busy" = another call (a nearby dial) holds the node lock: keep what is on screen (Tron, b81e7e2).
+                if (next != null) status = next
                 delay(1000)
             }
         }

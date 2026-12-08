@@ -68,7 +68,7 @@ fun HomeScreen(onToggle: (Boolean) -> Unit, onAdvanced: () -> Unit) {
         }
     }
 
-    val changing = phase == Node.Phase.TURNING_ON || phase == Node.Phase.TURNING_OFF || status.busy
+    val changing = phase == Node.Phase.TURNING_ON || phase == Node.Phase.TURNING_OFF
     val on = phase == Node.Phase.ON && status.running && !changing
 
     Column(

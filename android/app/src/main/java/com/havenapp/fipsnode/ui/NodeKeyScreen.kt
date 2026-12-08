@@ -147,8 +147,13 @@ fun NodeKeyScreen(onBack: () -> Unit) {
         if (editor.pending != null) {
             AlertDialog(
                 onDismissRequest = { editor.cancelReplace(); tick++ },
-                title = { Text("Replace this node's key?") },
-                text = { Text("The node gets a new name. Devices paired with the old one must pair again. The old key is gone unless you saved it.") },
+                title = { Text(if (editor.replacingLostKey) "Use a new node key?" else "Replace this node's key?") },
+                text = {
+                    Text(
+                        if (editor.replacingLostKey) "Android reset the lock on the old node key, so it cannot be read again. The node gets a new name, and devices paired with the old one must pair again."
+                        else "The node gets a new name. Devices paired with the old one must pair again. The old key is gone unless you saved it.",
+                    )
+                },
                 confirmButton = { TextButton(onClick = { editor.confirmReplace(); revealed = null; tick++ }) { Text("Replace", color = Look.red) } },
                 dismissButton = { TextButton(onClick = { editor.cancelReplace(); tick++ }) { Text("Cancel") } },
             )

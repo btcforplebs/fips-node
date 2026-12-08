@@ -48,10 +48,20 @@ class FipsControlEngine(
     private val connect: (String, String, Long) -> String,
 ) : NearbyEngine {
 
+    /** The npub from the last answer that was not "busy". */
+    @Volatile private var lastNpub: String? = null
+
+    /**
+     * `{"running":false,"busy":true}` means another call holds the node lock right now (Home's polling, a nearby
+     * dial), not that the node stopped: keep the last answer, so a busy tick never tears the lanes down (Tron, b81e7e2).
+     */
     override fun meshNpub(): String? {
-        val o = obj(statusJson()) ?: return null
-        if ((o["running"] as? JsonPrimitive)?.booleanOrNull != true) return null
-        return (o["npub"] as? JsonPrimitive)?.contentOrNull?.takeIf { NearbyAdvert.isNpub(it) }
+        val o = obj(statusJson()) ?: return null.also { lastNpub = null }
+        if ((o["busy"] as? JsonPrimitive)?.booleanOrNull == true) return lastNpub
+        val npub = if ((o["running"] as? JsonPrimitive)?.booleanOrNull != true) null
+            else (o["npub"] as? JsonPrimitive)?.contentOrNull?.takeIf { NearbyAdvert.isNpub(it) }
+        lastNpub = npub
+        return npub
     }
 
     override fun udpPort(): Int = data(control("show_transports", null, 1_000))?.let(::udpPortIn) ?: 0
