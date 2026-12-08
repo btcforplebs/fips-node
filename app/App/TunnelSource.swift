@@ -107,6 +107,8 @@ final class TunnelSource: StatusSource {
     }
 
     private func turnOn() async throws {
+        // Last line of defence: never start on a config that advertises.
+        if let rule = ConfigRules.problem(yaml()) { throw TunnelSourceError.reply(rule) }
         await loadIfNeeded()
         let m = manager ?? NETunnelProviderManager()
         configure(m)

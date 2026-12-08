@@ -6,42 +6,46 @@ import FipsNodeSettings
 /// VPN profile. First run writes the defaults below.
 enum NodeConfig {
     static let defaultsKey = "fipsNode.yaml"
+    static let versionKey = "fipsNode.configVersion"
+    /// 2: Logen's B (08ebd49c), nothing advertised. Version 1 starters were
+    /// written by the app before any run and never edited, so they are replaced.
+    static let version = 2
 
     static func loadOrCreate() -> String {
-        if let s = UserDefaults.standard.string(forKey: defaultsKey), !s.isEmpty { return s }
-        let s = defaultYAML(port: Int.random(in: 20_000...60_999))
-        save(s)
-        return s
+        let d = UserDefaults.standard
+        if d.integer(forKey: versionKey) >= version, let s = d.string(forKey: defaultsKey), !s.isEmpty { return s }
+        save(starterYAML)
+        d.set(version, forKey: versionKey)
+        return starterYAML
     }
 
     static func save(_ yaml: String) { UserDefaults.standard.set(yaml, forKey: defaultsKey) }
 
-    /// Leaf-only, a random UDP port picked once (kept across starts so peers
-    /// can find it again), Nostr rendezvous on primal + btcforplebs only.
-    /// Same node as Ted's S0 spike, without its test peers.
-    static func defaultYAML(port: Int) -> String {
-        """
+    /// Leaf-only; UDP on port 0 (a fresh random port each start); Nostr
+    /// rendezvous on primal + btcforplebs that only answers peers added under
+    /// Advanced, with nothing advertised, so the phone's IP never goes out on
+    /// relays (Logen 08ebd49c). Same as Tom's Android A3. ConfigRules keeps it so.
+    static let starterYAML = """
         node:
           leaf_only: true
           rendezvous:
             nostr:
               enabled: true
-              advertise: true
+              advertise: false
               policy: configured_only
-              share_local_candidates: true
+              share_local_candidates: false
               advert_relays: ["wss://relay.primal.net", "wss://relay.btcforplebs.com"]
               dm_relays: ["wss://relay.primal.net", "wss://relay.btcforplebs.com"]
         dns:
           enabled: false
         transports:
           udp:
-            bind_addr: "0.0.0.0:\(port)"
-            advertise_on_nostr: true
+            bind_addr: "0.0.0.0:0"
+            advertise_on_nostr: false
             public: false
         peers: []
 
         """
-    }
 }
 
 /// The settings screen's check, done by the engine itself
@@ -49,6 +53,7 @@ enum NodeConfig {
 struct EngineValidator: ConfigValidator {
     func validate(yaml: String) async -> ValidationReport {
         var report = await LocalValidator().validate(yaml: yaml)
+        if let rule = ConfigRules.problem(yaml) { report.issues.append(.init(.error, rule)) }
         guard report.canSave else { return report }
         var err: UnsafeMutablePointer<CChar>?
         if FipsNodeValidateConfig(yaml, &err) != 0 {
