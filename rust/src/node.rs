@@ -68,6 +68,8 @@ pub(crate) struct Spawned {
     pub npub: String,
     pub address: Ipv6Addr,
     pub mtu: usize,
+    /// The engine's `.fips` responder, when it is up (`Node::dns_local_addr`).
+    pub dns: Option<std::net::SocketAddr>,
     pub tun: (fips::ipv6tun::tun::TunOutboundTx, std::sync::mpsc::Receiver<Vec<u8>>),
     pub control: NodeControl,
     pub netmon: fips::NetmonTrigger,
@@ -119,7 +121,9 @@ pub(crate) fn spawn(identity: Identity, config: Config, name: &str) -> Result<Sp
                     let _ = ready_tx.send(Err(anyhow::anyhow!("start: {e}")));
                     return;
                 }
-                let _ = ready_tx.send(Ok((npub, address, mtu, tun, control, netmon)));
+                // Read once here: the rx loop owns the node from now on.
+                let dns = node.dns_local_addr();
+                let _ = ready_tx.send(Ok((npub, address, mtu, dns, tun, control, netmon)));
                 if let Err(e) = node
                     .run_rx_loop_with_shutdown(async {
                         let _ = stop_rx.await;
@@ -134,12 +138,12 @@ pub(crate) fn spawn(identity: Identity, config: Config, name: &str) -> Result<Sp
             });
         })?;
 
-    let (npub, address, mtu, tun, control, netmon) =
+    let (npub, address, mtu, dns, tun, control, netmon) =
         ready_rx.recv_timeout(Duration::from_secs(30)).context("node did not report ready")??;
     if npub != expected {
         let _ = stop_tx.send(());
         let _ = thread.join();
         anyhow::bail!("mesh key changed: started as {npub}, expected {expected}");
     }
-    Ok(Spawned { npub, address, mtu, tun, control, netmon, stop: stop_tx, thread })
+    Ok(Spawned { npub, address, mtu, dns, tun, control, netmon, stop: stop_tx, thread })
 }

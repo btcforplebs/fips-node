@@ -80,6 +80,11 @@ pub fn parse(yaml: &str) -> Result<Config> {
     fill_default_relays(&mut raw)?;
     let mut config: Config = serde_yaml::from_value(raw).context("node config")?;
     config.node.control.enabled = false;
+    // The `.fips` responder is only reached from inside this process
+    // (src/dns.rs), so unless the YAML names a port it takes any free one:
+    // the engine's fixed default (5354) is one port for the whole phone, and
+    // a second app running a node would take it.
+    config.dns.port.get_or_insert(0);
     // Parsing alone accepts entries the node later drops (a malformed peer
     // npub, say); validate so the user hears about them now.
     config.validate().context("node config")?;
@@ -166,6 +171,16 @@ mod tests {
         let n = parse("node:\n  rendezvous:\n    nostr:\n      dm_relays: []\n").unwrap().node.rendezvous.nostr;
         assert!(n.dm_relays.is_empty(), "an empty list the user wrote stays empty");
         assert_ours(&n.advert_relays);
+    }
+
+    #[test]
+    fn the_dns_responder_takes_a_free_port_unless_one_is_named() {
+        assert_eq!(Config::default().dns.port(), 5354, "the engine's default, or this proves nothing");
+        assert_eq!(parse("").unwrap().dns.port(), 0);
+        assert_eq!(parse("dns:\n  enabled: true\n").unwrap().dns.port(), 0);
+        assert_eq!(parse("dns:\n  port: 5399\n").unwrap().dns.port(), 5399);
+        assert!(parse("").unwrap().dns.enabled);
+        assert!(!parse("dns:\n  enabled: false\n").unwrap().dns.enabled, "off stays off");
     }
 
     #[test]

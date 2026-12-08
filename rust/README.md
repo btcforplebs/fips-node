@@ -10,6 +10,8 @@ A whole FIPS node as a static library, built for an iOS packet tunnel (the
 - **Network changes**: `FipsNodeNetworkChanged` pokes the node's path check
   (call it from `NWPathMonitor`).
 - **Log lines** go to a second C callback, because an extension has no terminal.
+- **`.fips` names**: `http://<npub>.fips/` opens in Safari and other apps
+  while the tunnel is up. See "`.fips` names" below.
 
 The C API is `include/fipsnode.h`, and each call is described there.
 
@@ -29,6 +31,9 @@ As little as it can:
   socket the extension's sandbox cannot write, so the node would not start.
   Use `FipsNodeControl` instead.
 - No system TUN is created, whatever `tun.*` says. The tunnel is the TUN.
+- `dns.port` is 0 (any free port) unless the YAML names one. Only this
+  library talks to the engine's responder, and the engine's fixed default
+  (5354) is one port for the whole phone.
 
 Everything else (peers, transports, Nostr rendezvous, leaf-only, limits, DNS)
 is used exactly as written. `FipsNodeValidateConfig` runs the same checks as
@@ -54,6 +59,40 @@ func readLoop() {
 
 `FipsNodeStart` blocks for up to about 30 s, so call it off the main thread.
 `FipsNodeStop` waits for the node, and no callback runs after it returns.
+
+## `.fips` names
+
+The tunnel gives iOS one DNS server, for the domain `fips` only:
+
+```swift
+// After FipsNodeStart, with the status JSON in `st`:
+if let server = st["dns_server"] as? String {       // "fd00::53"; absent when dns is off
+    let dns = NEDNSSettings(servers: [server])
+    dns.matchDomains = ["fips"]                     // only .fips names come here
+    dns.matchDomainsNoSearch = true                 // and "fips" is not a search domain
+    settings.dnsSettings = dns
+}
+```
+
+That is the whole hook. `fd00::53` is inside the tunnel's `fd00::/8` route,
+so a `.fips` lookup from any app arrives in `FipsNodeSendPacket` like every
+other packet. `src/dns.rs` lifts it out (it never enters the mesh), asks the
+engine's own `.fips` responder on loopback, and writes the answer back on
+the packet callback. Going through the engine's responder is upstream's way
+for an app-owned TUN (`Node::dns_local_addr`), and it is what teaches the
+node the key behind the name: without that, the first packet to the
+address gets "no route".
+
+- `<npub>.fips` gets its AAAA (the npub's `fd…` address). An A query for it
+  gets an empty answer. Every other name, under `fips` or not, gets NXDOMAIN.
+- A `.fips` name never goes to real DNS while the tunnel is up: iOS sends
+  names under a match domain to that domain's server only, and this library
+  sends a query nowhere but the responder on loopback (`dns::dial_addr`
+  refuses any other address). With `dns.enabled: false`, or a responder
+  that does not answer, the phone gets SERVFAIL at once.
+- With the tunnel off, iOS asks its normal DNS for a `.fips` name, as it
+  does for any name. Nothing in this library runs then.
+- The config needs `dns.enabled: true` (the engine's default).
 
 ## Build
 
@@ -117,6 +156,12 @@ These Nostr Vault patches (`btcforplebs/fips` nv/master `22897aa7`) are
   out of B's callback and the reply comes back; `show_peers` sees the peer;
   commands outside the list are refused; non-IPv6 input is refused; an
   unknown destination gets an ICMPv6 answer; a restart keeps the npub.
+- `src/dns.rs`: which packets are queries for the resolver, the reply
+  packet and its checksum, SERVFAIL, loopback only, and no callback after
+  the resolver stops.
+- `tests/dns.rs`: one real node. An npub name gets its address and the node
+  learns the key; every other name is NXDOMAIN; with DNS off the answer is
+  SERVFAIL; no query enters the mesh.
 - `tests/c_abi.rs`: the C ABI end to end, with its codes, strings and
   idempotent stop.
 - `tests/header.rs`: the header and `c_api.rs` declare the same functions
@@ -132,7 +177,8 @@ the BLE radio. The plan is in `RESEARCH/NV_FIPS_060_MOVE_OUT_PLAN_2026_12_08.md`
 
 ## Not done here
 
-- `.fips` DNS inside the tunnel (S5). The engine's responder binds `::1`. Set
-  `dns.enabled: false` until S5 decides how the tunnel answers it.
+- `.fips` names are tested on the Mac only. Whether Safari on a phone
+  resolves them through the match domain (and with iCloud Private Relay or
+  a DNS profile on) is a device check.
 - Nothing has run on a device yet. Memory use inside a packet tunnel is S0's
   question (Ted).
