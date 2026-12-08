@@ -1,0 +1,71 @@
+name: FipsNode
+options:
+  bundleIdPrefix: com.havenapp.fipsnode
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  # Sibling checkouts in ~/.buzz/REPOS (local only, no remotes yet).
+  FipsNodeStatus: { path: ../../fips-node-status-tao }
+  FipsNodeSettings: { path: ../../fips-node-settings-tory }
+  FipsNodeKeys: { path: ../../fips-node-keys-tidy }
+settings:
+  base:
+    DEVELOPMENT_TEAM: 525WQ48Y72
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    GENERATE_INFOPLIST_FILE: YES
+    ARCHS: arm64
+    # Dev signing only. Device builds are signed by scripts/build.sh with the
+    # portal dev profiles; the simulator gets an ad-hoc sign so the Keychain
+    # access group entitlement applies there too.
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    PROVISIONING_PROFILE_SPECIFIER: ""
+targets:
+  FipsNode:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    dependencies:
+      - target: FipsNodeTunnel
+      - package: FipsNodeStatus
+      - package: FipsNodeSettings
+      - package: FipsNodeKeys
+      - framework: ../rust/build/ios/FipsNode.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.havenapp.fipsnode
+        PRODUCT_NAME: FipsNode
+        PRODUCT_MODULE_NAME: FipsNodeApp
+        INFOPLIST_KEY_CFBundleDisplayName: "FIPS Node (beta)"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIStatusBarStyle: UIStatusBarStyleLightContent
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_NSCameraUsageDescription: "Scan a node key QR code."
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+    entitlements:
+      path: App/App.entitlements
+      properties:
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+        keychain-access-groups: ["525WQ48Y72.com.havenapp.fipsnode.shared"]
+  FipsNodeTunnel:
+    type: app-extension
+    platform: iOS
+    sources: [Tunnel, Shared]
+    dependencies:
+      - package: FipsNodeKeys
+      - framework: ../rust/build/ios/FipsNode.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.havenapp.fipsnode.tunnel
+        PRODUCT_NAME: FipsNodeTunnel
+        INFOPLIST_FILE: Tunnel/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: FipsNodeTunnel
+    entitlements:
+      path: Tunnel/Tunnel.entitlements
+      properties:
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+        keychain-access-groups: ["525WQ48Y72.com.havenapp.fipsnode.shared"]
