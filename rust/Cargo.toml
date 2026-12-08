@@ -17,10 +17,11 @@ name = "fipsnode"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-# Same pin as Nostr Vault (btcforplebs/fips branch nv/master = upstream
-# jmcorgan/fips master of 2026-12-03 + the NV patches). The patches this lib
-# needs: D (app-owned TUN builds on iOS) and B (in-process control handle).
-fips = { package = "fips-mesh", git = "https://github.com/btcforplebs/fips", rev = "22897aa7" }
+# Upstream jmcorgan/fips master at the commit in engine/UPSTREAM, plus the
+# two patches in engine/patches (an iOS build of the app-owned TUN, and an
+# in-process control handle). engine/fetch.sh puts it in engine/src; run it
+# before the first build, and with --bump to follow upstream master.
+fips = { package = "fips-mesh", path = "engine/src/crates/fips" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
