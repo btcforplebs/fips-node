@@ -16,6 +16,9 @@
 //!   `policy: open` or `advertise: true`, or a UDP transport with
 //!   `advertise_on_nostr`, `public` or `external_addr`. Peers are added by
 //!   hand under Advanced.
+//! - with `node.rendezvous.nostr.share_local_candidates` on: it sends the
+//!   phone's LAN addresses, encrypted, through relays to a via_nostr peer,
+//!   and no IP goes on a relay (Tron's whole-app review).
 //! - with the engine's LAN mDNS advert (`node.rendezvous.lan.enabled`). The
 //!   Nearby module is the only LAN advert, behind its own Home switch (off by
 //!   default); a second, YAML-driven one would announce the phone with the
@@ -93,6 +96,13 @@ fn check(yaml: &str, routing: bool) -> Option<String> {
     if nostr.advertise {
         // The engine default is true, so it must be written out as false.
         return Some(format!("{PRIVATE} Set node.rendezvous.nostr.advertise: false."));
+    }
+    if nostr.share_local_candidates {
+        // Sends this phone's LAN addresses, encrypted, to a via_nostr peer
+        // through relays: still an IP on a relay. Judged on the parsed value,
+        // so a left-out key takes the engine default (false today) and is
+        // refused here if that default ever flips.
+        return Some(format!("{PRIVATE} Set node.rendezvous.nostr.share_local_candidates: false."));
     }
     if config.node.rendezvous.lan.enabled {
         return Some("Keep node.rendezvous.lan.enabled: false. Use \"Find phones nearby\" on Home instead.".into());
@@ -290,6 +300,21 @@ mod tests {
         }
         // Saying no out loud is fine.
         assert_eq!(problem(&format!("{OK}    advertise_on_nostr: false\n    public: false\n")), None);
+    }
+
+    #[test]
+    fn lan_candidates_never_go_through_relays() {
+        let on = OK.replace("      advertise: false\n", "      advertise: false\n      share_local_candidates: true\n");
+        assert!(problem(&on).unwrap().contains("share_local_candidates: false"), "{:?}", problem(&on));
+        // Left out: the engine default must stay off, or this config would
+        // share them; the check reads the parsed value, so it refuses then.
+        let c = fipsnode::config::parse(OK).unwrap();
+        assert!(!c.node.rendezvous.nostr.share_local_candidates);
+        assert_eq!(problem(OK), None);
+        let off = OK.replace("      advertise: false\n", "      advertise: false\n      share_local_candidates: false\n");
+        assert_eq!(problem(&off), None);
+        // Help-route start path checks it too.
+        assert!(for_start(&on, true).unwrap_err().contains("share_local_candidates"));
     }
 
     #[test]
