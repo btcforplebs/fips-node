@@ -98,29 +98,13 @@ final class AppModel {
 
 struct RootView: View {
     @Bindable var app: AppModel
-    @AppStorage("fipsNode.showAdvanced") private var showAdvanced = false
     @Environment(\.scenePhase) private var scenePhase
 
+    /// Simple by default (Logen d5ddd9f6): one switch, one status line, Link a
+    /// Device, and one closed Advanced row holding everything else.
     var body: some View {
-        TabView {
-            FipsNodeStatusRoot(source: app.source)
-                .tabItem { Label("Node", systemImage: "point.3.connected.trianglepath.dotted") }
-            FipsNodeSettingsView(yaml: $app.yaml, validator: EngineValidator(), phonePrivacy: true,
-                                 control: app.source)
-                .tabItem { Label("Settings", systemImage: "gearshape") }
-            if showAdvanced {
-                NavigationStack {
-                    NodeKeyView(
-                        store: app.keyStore,
-                        style: NodeKeyStyle(background: FipsNodeTheme.page, panel: FipsNodeTheme.panel,
-                                            accent: FipsNodeTheme.cyan, danger: FipsNodeTheme.red),
-                        npubFor: AppModel.npub(for:),
-                        onChange: { [source = app.source] in Task { await source?.restartIfRunning() } }
-                    )
-                    .navigationTitle("Node Key")
-                }
-                .tabItem { Label("Key", systemImage: "key") }
-            }
+        FipsNodeHome(yaml: $app.yaml, engine: app.source) {
+            AdvancedTabs(app: app)
         }
         .overlay(alignment: .top) {
             if let problem = app.configProblem {
@@ -138,6 +122,32 @@ struct RootView: View {
         .task { app.runDevHooks() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, app.keyProblem != nil { app.ensureKey() }
+        }
+    }
+}
+
+/// Behind Advanced: the node's details, every setting and the node key.
+struct AdvancedTabs: View {
+    @Bindable var app: AppModel
+
+    var body: some View {
+        TabView {
+            FipsNodeStatusRoot(source: app.source)
+                .tabItem { Label("Node", systemImage: "point.3.connected.trianglepath.dotted") }
+            FipsNodeSettingsView(yaml: $app.yaml, validator: EngineValidator(), phonePrivacy: true,
+                                 control: app.source)
+                .tabItem { Label("Settings", systemImage: "gearshape") }
+            NavigationStack {
+                NodeKeyView(
+                    store: app.keyStore,
+                    style: NodeKeyStyle(background: FipsNodeTheme.page, panel: FipsNodeTheme.panel,
+                                        accent: FipsNodeTheme.cyan, danger: FipsNodeTheme.red),
+                    npubFor: AppModel.npub(for:),
+                    onChange: { [source = app.source] in Task { await source?.restartIfRunning() } }
+                )
+                .navigationTitle("Node Key")
+            }
+            .tabItem { Label("Key", systemImage: "key") }
         }
     }
 }

@@ -22,7 +22,7 @@ enum TunnelSourceError: LocalizedError {
 /// The VPN profile is saved only when the switch is first turned on, so the
 /// first launch is: one switch, the system VPN prompt, FIPS on.
 @MainActor
-final class TunnelSource: StatusSource, NodeControlSource {
+final class TunnelSource: StatusSource, FipsNodeEngine {
     private var manager: NETunnelProviderManager?
     private var loaded = false
     private var lastLogged: NEVPNStatus?
