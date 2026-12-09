@@ -44,6 +44,8 @@ final class AppModel {
     var keyProblem: String?
 
     let keyStore = NodeKeyStore(accessGroup: FipsNodeShared.keyAccessGroup)
+    /// Bluetooth lane (app/Radio), off until its switch (Advanced > Bluetooth).
+    let bluetooth = BluetoothModel()
     @ObservationIgnored private(set) var source: TunnelSource!
     @ObservationIgnored private var pushTask: Task<Void, Never>?
 
@@ -157,6 +159,9 @@ struct AdvancedTabs: View {
             }
             .tabItem { Label("Key", systemImage: "key") }
             .tag("key")
+            BluetoothView(model: app.bluetooth)
+                .tabItem { Label("Bluetooth", systemImage: "antenna.radiowaves.left.and.right") }
+                .tag("bluetooth")
         }
     }
 }

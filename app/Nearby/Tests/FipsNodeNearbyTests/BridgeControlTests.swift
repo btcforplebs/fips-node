@@ -197,3 +197,47 @@ extension BridgeControlServiceTests {
         }
     }
 }
+
+/// Radio lane (app/Radio): `lane: radio` dials [::1] from the `radio` instance.
+final class BridgeRadioLaneTests: XCTestCase {
+    func j(_ s: String) -> Data { Data(s.utf8) }
+
+    func testParseRadioLane() {
+        XCTAssertEqual(BridgeControl.parse(j(#"{"v":1,"op":"dial","lane":"radio","npub":"\#(peer)","port":42402}"#)),
+                       .dialRadio(npub: peer, port: 42402))
+        XCTAssertNil(BridgeControl.parse(j(#"{"v":1,"op":"dial","lane":"wifi","npub":"\#(peer)","port":42402}"#)), "unknown lane")
+        XCTAssertNil(BridgeControl.parse(j(#"{"v":1,"op":"dial","lane":"radio","npub":"\#(peer)","port":2121}"#)), "range applies")
+    }
+
+    func testRadioAddressRule() {
+        XCTAssertEqual(BridgeControl.radioRelayAddress(42402), "[::1]:42402")
+        XCTAssertNil(BridgeControl.radioRelayAddress(42900))
+        XCTAssertTrue(FipsNodeEngine.isRadioRelay("[::1]:42100"))
+        XCTAssertFalse(FipsNodeEngine.isRadioRelay("[::1]:2121"))
+        XCTAssertFalse(FipsNodeEngine.isRadioRelay("127.0.0.1:42402"))
+        XCTAssertFalse(FipsNodeEngine.isRadioRelay("[fe80::1]:42402"))
+        XCTAssertFalse(FipsNodeEngine.isRadioRelay("[::1]:42402x"))
+    }
+
+    let transports = Data(#"""
+    {"transports":[
+      {"type":"udp","name":"radio","local_addr":"[::]:40001"},
+      {"type":"udp","name":"main","local_addr":"0.0.0.0:51234"}
+    ]}
+    """#.utf8)
+
+    func testMainPortNeverTheRadioInstance() {
+        XCTAssertEqual(FipsNodeEngine.parseUDPPort(transports), 51234, "AWDL/bridge relays must hit the main socket")
+        XCTAssertEqual(FipsNodeEngine.parseRadioPort(transports), 40001)
+        XCTAssertEqual(FipsNodeEngine.parseRadioPort(Data(#"{"transports":[{"type":"udp","name":"radio","local_addr":"[::1]:7"}]}"#.utf8)), 7)
+        // A radio instance [::1] can't reach (IPv4) is not one we hand out.
+        let wrong = Data(#"{"transports":[{"type":"udp","name":"radio","local_addr":"0.0.0.0:40001"}]}"#.utf8)
+        XCTAssertNil(FipsNodeEngine.parseRadioPort(wrong))
+        XCTAssertNil(FipsNodeEngine.parseRadioPort(Data(#"{"transports":[{"type":"udp","local_addr":"0.0.0.0:5"}]}"#.utf8)))
+    }
+
+    func testRadioDialNamesTheInstance() throws {
+        let p = try XCTUnwrap(FipsNodeEngine.connectParams(npub: peer, address: "[::1]:42402", transport: "udp/radio"))
+        XCTAssertEqual(p, #"{"address":"[::1]:42402","npub":"\#(peer)","transport":"udp\/radio"}"#)
+    }
+}

@@ -10,6 +10,14 @@ import Darwin
 ///     app -> {"v":1,"op":"dial","npub":"<neighbour npub>","port":<relay port>}
 ///     node <- {"v":1,"op":"dial","npub":"…","rc":0}
 ///
+/// Radio lane (app/Radio, FipsRadioLanes: Bluetooth LE). The hello answer
+/// also carries `"radio":<port>`, the node's IPv6-only UDP instance
+/// (`RadioTransport`, `[::]`, mtu 1400). A dial with `"lane":"radio"` makes the
+/// engine dial `[::1]:<port>` from that instance (`udp/radio`), so a radio
+/// link never shares the internet socket and the internet never uses it:
+///
+///     app -> {"v":1,"op":"dial","lane":"radio","npub":"…","port":<relay port>}
+///
 /// `dial` makes the engine connect to `npub` at `127.0.0.1:<port>` right
 /// away (a runtime peer, never written to the YAML), so the link is up in
 /// about a second instead of after a pasted peer link and the engine's
@@ -26,6 +34,8 @@ public enum BridgeControl {
     public enum Request: Equatable {
         case hello
         case dial(npub: String, port: UInt16)
+        /// A radio relay on [::1], dialed from the `radio` UDP instance.
+        case dialRadio(npub: String, port: UInt16)
     }
 
     public static func parse(_ d: Data) -> Request? {
@@ -37,7 +47,11 @@ public enum BridgeControl {
             guard let n = o["npub"] as? String, NearbyAdvert.isNpub(n),
                   let p = (o["port"] as? NSNumber)?.intValue, p >= Int(relayPorts.lowerBound), p <= Int(relayPorts.upperBound)
             else { return nil }
-            return .dial(npub: n, port: UInt16(p))
+            switch o["lane"] as? String {
+            case nil: return .dial(npub: n, port: UInt16(p))
+            case "radio": return .dialRadio(npub: n, port: UInt16(p))
+            default: return nil
+            }
         default: return nil
         }
     }
@@ -48,6 +62,9 @@ public enum BridgeControl {
 
     /// The dial address for a bridge relay, or nil when it isn't one.
     static func relayAddress(_ port: UInt16) -> String? { relayPorts.contains(port) ? "127.0.0.1:\(port)" : nil }
+
+    /// The dial address for a radio relay on [::1], or nil when it isn't one.
+    static func radioRelayAddress(_ port: UInt16) -> String? { relayPorts.contains(port) ? "[::1]:\(port)" : nil }
 }
 
 /// Who may be dialed now (pure, tested).
@@ -187,9 +204,17 @@ public final class BridgeControlService: @unchecked Sendable {
             }
             if cache.needsRefresh(now: now) { refreshInfo() }
         case let .dial(npub, port):
+            dial(npub: npub, address: BridgeControl.relayAddress(port), radio: false, from: from)
+        case let .dialRadio(npub, port):
+            dial(npub: npub, address: BridgeControl.radioRelayAddress(port), radio: true, from: from)
+        }
+    }
+
+    /// On `queue`.
+    private func dial(npub: String, address: String?, radio: Bool, from: sockaddr_in) {
             // Limiter first, engine never: own npub comes from the cache.
             let verdict = limiter.check(npub: npub, own: cachedOwnNpub, now: Date())
-            guard verdict == .ok, let address = BridgeControl.relayAddress(port) else {
+            guard verdict == .ok, let address else {
                 send(BridgeControl.reply(["op": "dial", "npub": npub, "rc": -2, "why": "\(verdict)"]), to: from); return
             }
             guard backlog < Self.maxBacklog else {
@@ -197,14 +222,14 @@ public final class BridgeControlService: @unchecked Sendable {
             }
             backlog += 1
             engineQueue.async { [self] in
-                let rc = engine.connectBridge(npub: npub, address: address)
+                let rc = radio ? engine.connectRadio(npub: npub, address: address)
+                               : engine.connectBridge(npub: npub, address: address)
                 NearbyLog.line("bridge dial \(npub.prefix(12))… at \(address) rc \(rc)")
                 queue.async { [self] in
                     backlog -= 1
                     send(BridgeControl.reply(["op": "dial", "npub": npub, "rc": Int(rc)]), to: from)
                 }
             }
-        }
     }
 
     private var cachedOwnNpub: String?
@@ -217,6 +242,7 @@ public final class BridgeControlService: @unchecked Sendable {
             if let npub {
                 o["npub"] = npub
                 if let p = engine.udpPort() { o["udp"] = Int(p) }
+                if let p = engine.radioPort() { o["radio"] = Int(p) }
             }
             let reply = BridgeControl.reply(o)
             queue.async { [self] in

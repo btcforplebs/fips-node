@@ -1,0 +1,393 @@
+import Foundation
+import CoreBluetooth
+
+/// The Bluetooth LE lane: finds FIPS phones nearby (Android with Myco or
+/// sits-android, other iPhones running this lane) and carries the node's link
+/// to them over L2CAP, relayed to the node in the packet tunnel.
+///
+/// Runs in the APP (CoreBluetooth background modes and the app's lifetime),
+/// never in the tunnel. What goes on air: the FIPS service UUID, and our
+/// L2CAP PSM on a readable GATT characteristic. No name, no key, no IP.
+///
+/// Directions today:
+/// - We dial Android: yes (its PSM rides Service Data 0x9C90).
+/// - Android dials us: no, until Android reads the GATT PSM fallback.
+/// - iPhone <-> iPhone: yes (the dialer reads the GATT characteristic).
+/// - Backgrounded, iOS moves our advert to the overflow area, so only our
+///   own dialing works then.
+public final class BLELane: NSObject, @unchecked Sendable {
+    public struct Status: Equatable, Sendable {
+        public var running = false
+        /// "on", "off", "unauthorized", "unsupported", "resetting", "unknown".
+        public var bluetooth = "unknown"
+        /// The node answered hello (and has the radio instance).
+        public var nodeReady = false
+        public var nodeNote: String?
+        public var psm: UInt16?
+        public var advertising = false
+        public var scanning = false
+        public var links: [String] = []
+        public var sessions = 0
+        public var log: [String] = []
+        public init() {}
+    }
+
+    public var onStatus: ((Status) -> Void)?
+    public private(set) var status = Status()
+
+    private let bridge: NodeBridge
+    private let queue = DispatchQueue(label: "fipsradio.ble")
+    private let linkQueue = DispatchQueue(label: "fipsradio.ble.link")
+    private var central: CBCentralManager?
+    private var peripheralManager: CBPeripheralManager?
+    private var book: LinkBook?
+    private var node: NodeBridgeWire.NodeInfo?
+    private var running = false
+    private var helloTimer: DispatchSourceTimer?
+    private var rescanTimer: DispatchSourceTimer?
+
+    /// Peripherals we're connecting to or linked with, by identifier.
+    private var dialing: [UUID: Dial] = [:]
+    /// No redial of a peripheral before this.
+    private var cooldown: [UUID: Date] = [:]
+    private var publishedPSM: UInt16?
+    private var service: CBMutableService?
+
+    private struct Dial {
+        let peripheral: CBPeripheral
+        var psm: UInt16?
+        let started: Date
+        var session: PeerSession?
+    }
+
+    static let fipsService = CBUUID(string: BLEWire.serviceUUID)
+    static let psmData = CBUUID(string: BLEWire.psmServiceDataUUID16)
+    static let psmChar = CBUUID(string: BLEWire.psmCharacteristicUUID)
+    static let connectTimeout: TimeInterval = 15
+    static let redialAfter: TimeInterval = 20
+    static let rescanEvery: TimeInterval = 30
+    static let logLines = 40
+
+    public init(bridge: NodeBridge = NodeBridge()) {
+        self.bridge = bridge
+        super.init()
+    }
+
+    // MARK: switch
+
+    public func start() {
+        queue.async { [self] in
+            guard !running else { return }
+            running = true
+            status.running = true
+            note("lane on")
+            askNode()
+        }
+    }
+
+    public func stop() {
+        queue.async { [self] in
+            guard running else { return }
+            running = false
+            helloTimer?.cancel(); helloTimer = nil
+            rescanTimer?.cancel(); rescanTimer = nil
+            book?.closeAll("lane off")
+            book = nil
+            if let c = central {
+                if c.state == .poweredOn { c.stopScan() }
+                for d in dialing.values { c.cancelPeripheralConnection(d.peripheral) }
+            }
+            dialing = [:]
+            if let pm = peripheralManager, pm.state == .poweredOn {
+                pm.stopAdvertising()
+                pm.removeAllServices()
+                if let p = publishedPSM { pm.unpublishL2CAPChannel(p) }
+            }
+            publishedPSM = nil; service = nil
+            central?.delegate = nil; central = nil
+            peripheralManager?.delegate = nil; peripheralManager = nil
+            node = nil
+            let keep = status.log
+            status = Status()
+            status.log = keep
+            note("lane off")
+        }
+    }
+
+    // MARK: node
+
+    /// Hello until the node answers with its key and radio port (every 5 s).
+    private func askNode() {
+        guard running else { return }
+        linkQueue.async { [self] in
+            let info = bridge.hello()
+            queue.async { [self] in
+                guard running else { return }
+                if let info, info.radioPort != nil {
+                    nodeReady(info)
+                } else {
+                    status.nodeReady = false
+                    status.nodeNote = info == nil ? "FIPS Node is off" : "Node needs a restart for Bluetooth"
+                    publish()
+                    let t = DispatchSource.makeTimerSource(queue: queue)
+                    t.schedule(deadline: .now() + 5)
+                    t.setEventHandler { [weak self] in self?.askNode() }
+                    helloTimer?.cancel()
+                    helloTimer = t
+                    t.resume()
+                }
+            }
+        }
+    }
+
+    private func nodeReady(_ info: NodeBridgeWire.NodeInfo) {
+        let restarted = node.map { $0.pubkey != info.pubkey } ?? false
+        node = info
+        status.nodeReady = true
+        status.nodeNote = nil
+        if restarted { book?.closeAll("node key changed"); book = nil }
+        if book == nil {
+            let b = LinkBook(ourKey: info.pubkey) { [weak self] s, key, done in self?.linkToNode(s, key, done) }
+            b.onChange = { [weak self] in self?.queue.async { self?.refreshLinks() } }
+            b.log = { [weak self] line in self?.queue.async { self?.note(line) } }
+            book = b
+        }
+        if central == nil {
+            central = CBCentralManager(delegate: self, queue: queue, options: [CBCentralManagerOptionShowPowerAlertKey: false])
+        }
+        if peripheralManager == nil {
+            peripheralManager = CBPeripheralManager(delegate: self, queue: queue, options: [CBPeripheralManagerOptionShowPowerAlertKey: false])
+        }
+        note("node \(info.npub.prefix(14))… radio port \(info.radioPort.map(String.init) ?? "-")")
+        publish()
+    }
+
+    /// Off the CB queue: make the relay, ask the node to dial it.
+    private func linkToNode(_ s: PeerSession, _ key: [UInt8], _ done: @escaping (EngineLink?) -> Void) {
+        guard let npub = Npub.encode(key) else { done(nil); return }
+        linkQueue.async { [self] in
+            var info = queue.sync { node }
+            if info?.radioPort == nil { info = bridge.hello() }
+            guard let rp = info?.radioPort, let relay = RadioRelay(enginePort: rp) else {
+                queue.async { self.note("no relay for \(npub.prefix(14))…") }
+                done(nil); return
+            }
+            let rc = bridge.dial(npub: npub, relayPort: relay.port)
+            guard rc == 0 else {
+                queue.async { self.note("node dial \(npub.prefix(14))… rc \(rc.map(String.init) ?? "none")") }
+                relay.close(); done(nil); return
+            }
+            done(relay)
+        }
+    }
+
+    // MARK: status
+
+    private func note(_ line: String) {
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        status.log.append("\(f.string(from: Date())) \(line)")
+        if status.log.count > Self.logLines { status.log.removeFirst(status.log.count - Self.logLines) }
+        publish()
+    }
+
+    private func refreshLinks() {
+        status.links = book?.linkedNpubs ?? []
+        status.sessions = book?.count ?? 0
+        publish()
+    }
+
+    private func publish() {
+        let s = status
+        DispatchQueue.main.async { [weak self] in self?.onStatus?(s) }
+    }
+
+    static func name(_ s: CBManagerState) -> String {
+        switch s {
+        case .poweredOn: "on"
+        case .poweredOff: "off"
+        case .unauthorized: "unauthorized"
+        case .unsupported: "unsupported"
+        case .resetting: "resetting"
+        default: "unknown"
+        }
+    }
+
+    // MARK: scanning
+
+    private func startScan() {
+        guard running, let c = central, c.state == .poweredOn else { return }
+        c.scanForPeripherals(withServices: [Self.fipsService], options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        status.scanning = true
+        if rescanTimer == nil {
+            let t = DispatchSource.makeTimerSource(queue: queue)
+            t.schedule(deadline: .now() + Self.rescanEvery, repeating: Self.rescanEvery)
+            t.setEventHandler { [weak self] in self?.rescan() }
+            rescanTimer = t
+            t.resume()
+        }
+        publish()
+    }
+
+    /// A fresh scan sees rotated addresses again; also expires stuck dials.
+    private func rescan() {
+        guard running, let c = central, c.state == .poweredOn else { return }
+        let now = Date()
+        for (id, d) in dialing where d.session == nil && now.timeIntervalSince(d.started) > Self.connectTimeout {
+            c.cancelPeripheralConnection(d.peripheral)
+            endDial(id, "connect timed out")
+        }
+        cooldown = cooldown.filter { $0.value > now }
+        c.stopScan()
+        c.scanForPeripherals(withServices: [Self.fipsService], options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+    }
+
+    private func endDial(_ id: UUID, _ why: String) {
+        guard dialing.removeValue(forKey: id) != nil else { return }
+        cooldown[id] = Date().addingTimeInterval(Self.redialAfter)
+        note("dial \(id.uuidString.prefix(8)) ended: \(why)")
+    }
+
+    private func openChannel(_ p: CBPeripheral, psm: UInt16) {
+        dialing[p.identifier]?.psm = psm
+        p.openL2CAPChannel(CBL2CAPPSM(psm))
+    }
+
+    // MARK: advertising
+
+    private func startPeripheral() {
+        guard running, let pm = peripheralManager, pm.state == .poweredOn, publishedPSM == nil else { return }
+        pm.publishL2CAPChannel(withEncryption: false)
+    }
+}
+
+// MARK: - CBCentralManagerDelegate, CBPeripheralDelegate
+
+extension BLELane: CBCentralManagerDelegate, CBPeripheralDelegate {
+    public func centralManagerDidUpdateState(_ c: CBCentralManager) {
+        status.bluetooth = Self.name(c.state)
+        if c.state == .poweredOn { startScan() } else {
+            status.scanning = false
+            for id in Array(dialing.keys) { endDial(id, "bluetooth \(status.bluetooth)") }
+            publish()
+        }
+    }
+
+    public func centralManager(_ c: CBCentralManager, didDiscover p: CBPeripheral,
+                               advertisementData ad: [String: Any], rssi: NSNumber) {
+        guard running, let book, book.hasRoom else { return }
+        let id = p.identifier
+        guard dialing[id] == nil, (cooldown[id] ?? .distantPast) <= Date() else { return }
+        let sd = ad[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data]
+        let psm = BLEWire.decodePSM(sd?[Self.psmData])
+        dialing[id] = Dial(peripheral: p, psm: psm, started: Date(), session: nil)
+        p.delegate = self
+        c.connect(p, options: nil)
+        note("found \(id.uuidString.prefix(8)) psm \(psm.map(String.init) ?? "via GATT") rssi \(rssi)")
+    }
+
+    public func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
+        guard let d = dialing[p.identifier] else { c.cancelPeripheralConnection(p); return }
+        if let psm = d.psm { openChannel(p, psm: psm) } else { p.discoverServices([Self.fipsService]) }
+    }
+
+    public func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
+        endDial(p.identifier, "connect failed \(error?.localizedDescription ?? "")")
+    }
+
+    public func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
+        let s = dialing[p.identifier]?.session
+        endDial(p.identifier, "disconnected")
+        s?.close("disconnected")
+    }
+
+    public func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
+        guard let svc = p.services?.first(where: { $0.uuid == Self.fipsService }) else {
+            central?.cancelPeripheralConnection(p); endDial(p.identifier, "no FIPS service"); return
+        }
+        p.discoverCharacteristics([Self.psmChar], for: svc)
+    }
+
+    public func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor svc: CBService, error: Error?) {
+        guard let ch = svc.characteristics?.first(where: { $0.uuid == Self.psmChar }) else {
+            central?.cancelPeripheralConnection(p); endDial(p.identifier, "no PSM characteristic"); return
+        }
+        p.readValue(for: ch)
+    }
+
+    public func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
+        guard ch.uuid == Self.psmChar, dialing[p.identifier] != nil else { return }
+        guard let psm = BLEWire.decodePSM(ch.value) else {
+            central?.cancelPeripheralConnection(p); endDial(p.identifier, "bad PSM"); return
+        }
+        openChannel(p, psm: psm)
+    }
+
+    public func peripheral(_ p: CBPeripheral, didOpen channel: CBL2CAPChannel?, error: Error?) {
+        let id = p.identifier
+        guard running, let book, let node, let channel, error == nil, dialing[id] != nil else {
+            central?.cancelPeripheralConnection(p)
+            endDial(id, "L2CAP open failed \(error?.localizedDescription ?? "")")
+            return
+        }
+        let s = PeerSession(channel: L2CAPByteChannel(channel: channel, keepAlive: p), direction: .outbound,
+                            ourKey: node.pubkey, tag: "out \(id.uuidString.prefix(8))")
+        dialing[id]?.session = s
+        if book.add(s) {
+            let closer = s.onClosed
+            s.onClosed = { [weak self] s, why in
+                closer?(s, why)
+                self?.queue.async {
+                    guard let self, let d = self.dialing[id], d.session === s else { return }
+                    self.central?.cancelPeripheralConnection(d.peripheral)
+                    self.endDial(id, why)
+                }
+            }
+        } else {
+            central?.cancelPeripheralConnection(p)
+            endDial(id, "lane full")
+        }
+    }
+}
+
+// MARK: - CBPeripheralManagerDelegate
+
+extension BLELane: CBPeripheralManagerDelegate {
+    public func peripheralManagerDidUpdateState(_ pm: CBPeripheralManager) {
+        if pm.state == .poweredOn { startPeripheral() } else {
+            publishedPSM = nil; service = nil
+            status.advertising = false; status.psm = nil
+            publish()
+        }
+    }
+
+    public func peripheralManager(_ pm: CBPeripheralManager, didPublishL2CAPChannel psm: CBL2CAPPSM, error: Error?) {
+        guard running, error == nil else { note("L2CAP publish failed \(error?.localizedDescription ?? "")"); return }
+        publishedPSM = psm
+        status.psm = psm
+        // The PSM on a readable characteristic: iOS can't put it in Service Data.
+        let ch = CBMutableCharacteristic(type: Self.psmChar, properties: [.read],
+                                         value: BLEWire.encodePSM(psm), permissions: [.readable])
+        let svc = CBMutableService(type: Self.fipsService, primary: true)
+        svc.characteristics = [ch]
+        service = svc
+        pm.add(svc)
+    }
+
+    public func peripheralManager(_ pm: CBPeripheralManager, didAdd svc: CBService, error: Error?) {
+        guard running, error == nil else { note("GATT add failed \(error?.localizedDescription ?? "")"); return }
+        // Service UUID only: no local name, no key, no address.
+        pm.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [Self.fipsService]])
+    }
+
+    public func peripheralManagerDidStartAdvertising(_ pm: CBPeripheralManager, error: Error?) {
+        status.advertising = error == nil
+        note(error == nil ? "advertising, PSM \(publishedPSM.map(String.init) ?? "-")" : "advertise failed \(error!.localizedDescription)")
+    }
+
+    public func peripheralManager(_ pm: CBPeripheralManager, didOpen channel: CBL2CAPChannel?, error: Error?) {
+        guard running, let book, let node, let channel, error == nil else { return }
+        let s = PeerSession(channel: L2CAPByteChannel(channel: channel, keepAlive: nil), direction: .inbound,
+                            ourKey: node.pubkey, tag: "in \(channel.peer.identifier.uuidString.prefix(8))")
+        book.add(s)
+    }
+}

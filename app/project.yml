@@ -10,13 +10,16 @@ packages:
   FipsNodeKeys: { path: ../../fips-node-keys-tidy }
   # Find phones nearby (Tal, fips-node-ios-tal-nearby): runs in the tunnel.
   FipsNodeNearby: { path: Nearby }
+  # Bluetooth LE lane (Tom): runs in the APP, relays to the tunnel's node over
+  # [::1] through the bridge port. Own package so sits-ios can use it later.
+  FipsRadioLanes: { path: Radio }
   Yams: { url: https://github.com/jpsim/Yams.git, from: 5.1.0 }
 settings:
   base:
     DEVELOPMENT_TEAM: 525WQ48Y72
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "2"
+    CURRENT_PROJECT_VERSION: "3"
     GENERATE_INFOPLIST_FILE: YES
     ARCHS: arm64
     # Dev signing only. Device builds are signed by scripts/build.sh with the
@@ -36,6 +39,7 @@ targets:
       - package: FipsNodeSettings
       - package: FipsNodeKeys
       - package: FipsNodeNearby
+      - package: FipsRadioLanes
       - package: Yams
       - framework: ../rust/build/ios/FipsNode.xcframework
         embed: false
@@ -57,6 +61,7 @@ targets:
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Find phones nearby links this node to FIPS devices in Wi-Fi range."
+        INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: "Bluetooth links this node to FIPS phones nearby with no internet."
     # NSBonjourServices is an array, which INFOPLIST_KEY_ can't carry; this
     # file is merged with the generated one. A browse for a type not listed
     # fails with NoAuth (-65555), silently.
@@ -64,6 +69,10 @@ targets:
       path: App/Info.plist
       properties:
         NSBonjourServices: [_fips._udp]
+        # Bluetooth lane: keep scanning/dialing (and a link's bytes) while
+        # the app is in the background. Advertising goes to the overflow area
+        # there, so only our own dialing works in the background.
+        UIBackgroundModes: [bluetooth-central, bluetooth-peripheral]
     entitlements:
       path: App/App.entitlements
       properties:
@@ -90,6 +99,7 @@ targets:
     dependencies:
       - package: FipsNodeKeys
       - package: FipsNodeNearby
+      - package: Yams
       - framework: ../rust/build/ios/FipsNode.xcframework
         embed: false
     settings:

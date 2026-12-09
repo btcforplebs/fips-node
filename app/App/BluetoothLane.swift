@@ -1,0 +1,76 @@
+import SwiftUI
+import FipsRadioLanes
+import FipsNodeSettings
+
+/// The app's Bluetooth lane (app/Radio): off until switched on (the switch
+/// is what asks for Bluetooth). It runs in the app, so it lives while the
+/// app runs, foreground or background, and links to the node in the tunnel.
+@MainActor
+@Observable
+final class BluetoothModel {
+    static let key = "fipsNode.bluetooth"
+
+    private(set) var status = BLELane.Status()
+    var on: Bool {
+        didSet {
+            guard on != oldValue else { return }
+            UserDefaults.standard.set(on, forKey: Self.key)
+            on ? lane.start() : lane.stop()
+        }
+    }
+
+    @ObservationIgnored private let lane = BLELane()
+
+    init(defaults: UserDefaults = .standard) {
+        on = defaults.bool(forKey: Self.key)
+        lane.onStatus = { [weak self] s in MainActor.assumeIsolated { self?.status = s } }
+        if on { lane.start() }
+    }
+}
+
+struct BluetoothView: View {
+    @Bindable var model: BluetoothModel
+    private var st: BLELane.Status { model.status }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Toggle("Bluetooth nearby", isOn: $model.on)
+                } footer: {
+                    Text("Links this node to FIPS phones in Bluetooth range with no internet: Android phones running Myco or SITS, and iPhones with this switch on. Only the FIPS service is advertised. No name, key or address goes on air.")
+                }
+                if model.on {
+                    Section("Now") {
+                        row("Bluetooth", st.bluetooth)
+                        row("Node", st.nodeReady ? "linked to the tunnel" : (st.nodeNote ?? "waiting"))
+                        row("Advertising", st.advertising ? "yes, PSM \(st.psm.map(String.init) ?? "-")" : "no")
+                        row("Scanning", st.scanning ? "yes" : "no")
+                        row("Links", "\(st.links.count)")
+                    }
+                    if !st.links.isEmpty {
+                        Section("Linked phones") {
+                            ForEach(st.links, id: \.self) { n in
+                                Text(n).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
+                            }
+                        }
+                    }
+                    Section {
+                        ForEach(Array(st.log.reversed().enumerated()), id: \.offset) { _, line in
+                            Text(line).font(.caption2.monospaced())
+                        }
+                    } header: { Text("Log") } footer: {
+                        Text("Android can't dial an iPhone yet (it doesn't read the iPhone's PSM). With the app in the background, iPhones stop being found but keep dialing.")
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(FipsNodeTheme.page)
+            .navigationTitle("Bluetooth")
+        }
+    }
+
+    private func row(_ k: String, _ v: String) -> some View {
+        HStack { Text(k); Spacer(); Text(v).foregroundStyle(.secondary) }
+    }
+}

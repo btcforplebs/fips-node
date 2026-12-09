@@ -19,6 +19,12 @@ protocol NearbyEngine: AnyObject {
     func connectBridge(npub: String, address: String) -> Int32
     /// The running node's MESH npub from its status JSON only. Never blocks.
     func ownNpub() -> String?
+    /// The `radio` UDP instance's port on [::1] (`show_transports`), or nil
+    /// when the node runs without one. Blocks up to 2 s.
+    func radioPort() -> UInt16?
+    /// Dial `npub` at a radio relay `[::1]:<42100-42899>` from the `radio`
+    /// instance (`udp/radio`). 0, or a negative code. Blocks up to 10 s.
+    func connectRadio(npub: String, address: String) -> Int32
 }
 
 struct NearbyEngineStatus: Equatable {
@@ -98,8 +104,18 @@ final class FipsNodeEngine: NearbyEngine {
         return dial(npub: npub, address: address)
     }
 
-    private func dial(npub: String, address: String) -> Int32 {
-        guard NearbyAdvert.isNpub(npub), let params = Self.connectParams(npub: npub, address: address) else { return Self.errBadNpub }
+    func radioPort() -> UInt16? {
+        let (rc, text) = node.control("show_transports", nil, 2000)
+        return rc == 0 ? Self.parseRadioPort(Data(text.utf8)) : nil
+    }
+
+    func connectRadio(npub: String, address: String) -> Int32 {
+        guard Self.isRadioRelay(address) else { return Self.errBadAddress }
+        return dial(npub: npub, address: address, transport: "udp/\(RadioTransport.instance)")
+    }
+
+    private func dial(npub: String, address: String, transport: String = "udp") -> Int32 {
+        guard NearbyAdvert.isNpub(npub), let params = Self.connectParams(npub: npub, address: address, transport: transport) else { return Self.errBadNpub }
         return node.control("connect", params, 10_000).rc
     }
 
@@ -124,11 +140,13 @@ final class FipsNodeEngine: NearbyEngine {
         return out
     }
 
-    /// The first UDP transport's bound port in a `show_transports` answer.
+    /// The first UDP transport's bound port in a `show_transports` answer,
+    /// never the IPv6-only `radio` instance (AWDL relays and bridge apps
+    /// send to 127.0.0.1, which only the main instance hears).
     static func parseUDPPort(_ data: Data) -> UInt16? {
         guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let rows = o["transports"] as? [[String: Any]] else { return nil }
-        for r in rows where r["type"] as? String == "udp" {
+        for r in rows where r["type"] as? String == "udp" && r["name"] as? String != RadioTransport.instance {
             guard let a = r["local_addr"] as? String, let colon = a.lastIndex(of: ":"),
                   let p = UInt16(a[a.index(after: colon)...]), p != 0 else { continue }
             return p
@@ -141,6 +159,26 @@ final class FipsNodeEngine: NearbyEngine {
     static func isLoopbackRelay(_ address: String, open: Set<UInt16> = NearbyRelay.openPorts) -> Bool {
         guard address.hasPrefix("127.0.0.1:"), let p = UInt16(address.dropFirst("127.0.0.1:".count)) else { return false }
         return p != 0 && open.contains(p)
+    }
+
+    /// The `radio` instance's port, only when it is an IPv6 socket that
+    /// [::1] reaches (bound to `[::]` or `[::1]`).
+    static func parseRadioPort(_ data: Data) -> UInt16? {
+        guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let rows = o["transports"] as? [[String: Any]] else { return nil }
+        for r in rows where r["type"] as? String == "udp" && r["name"] as? String == RadioTransport.instance {
+            guard let a = r["local_addr"] as? String else { continue }
+            for prefix in ["[::]:", "[::1]:"] where a.hasPrefix(prefix) {
+                if let p = UInt16(a.dropFirst(prefix.count)), p != 0 { return p }
+            }
+        }
+        return nil
+    }
+
+    /// `[::1]:<port>` with the port in the bridge range, and nothing else.
+    static func isRadioRelay(_ address: String) -> Bool {
+        guard address.hasPrefix("[::1]:"), let p = UInt16(address.dropFirst("[::1]:".count)) else { return false }
+        return BridgeControl.relayPorts.contains(p)
     }
 
     /// `127.0.0.1:<port>` with the port in the bridge range, and nothing else.
@@ -168,8 +206,8 @@ final class FipsNodeEngine: NearbyEngine {
         return NearbyLAN.isNearbyV4(bytes)
     }
 
-    static func connectParams(npub: String, address: String) -> String? {
-        let o: [String: String] = ["npub": npub, "address": address, "transport": "udp"]
+    static func connectParams(npub: String, address: String, transport: String = "udp") -> String? {
+        let o: [String: String] = ["npub": npub, "address": address, "transport": transport]
         guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return nil }
         return String(data: d, encoding: .utf8)
     }
