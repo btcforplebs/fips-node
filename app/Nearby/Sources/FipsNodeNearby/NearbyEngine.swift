@@ -17,6 +17,8 @@ protocol NearbyEngine: AnyObject {
     /// Dial `npub` at a bridge app's relay `127.0.0.1:<42100-42899>`
     /// (BridgeControl). 0, or a negative code. Blocks up to 10 s.
     func connectBridge(npub: String, address: String) -> Int32
+    /// The running node's MESH npub from its status JSON only. Never blocks.
+    func ownNpub() -> String?
 }
 
 struct NearbyEngineStatus: Equatable {
@@ -84,6 +86,11 @@ final class FipsNodeEngine: NearbyEngine {
     func connectLocal(npub: String, address: String) -> Int32 {
         guard Self.isNearbyV4Address(address) else { return Self.errBadAddress }
         return dial(npub: npub, address: address)
+    }
+
+    func ownNpub() -> String? {
+        guard let data = node.statusJSON(), let st = Self.parseStatus(data), st.running else { return nil }
+        return st.npub
     }
 
     func connectBridge(npub: String, address: String) -> Int32 {

@@ -51,9 +51,15 @@ public enum BridgeControl {
 }
 
 /// Who may be dialed now (pure, tested).
+///
+/// A slot is a neighbour dialed in the last `slotTTL` seconds; it frees by
+/// itself, so a full table never locks out new phones for the rest of the
+/// run (Tron M2). Only accepted dials count toward the per-second cap, so
+/// refused junk can't starve real dials.
 public struct BridgeLimiter: Equatable {
     public static let maxPeers = 16
     public static let minRedial: TimeInterval = 2
+    public static let slotTTL: TimeInterval = 60
     public static let perSecond = 20
 
     public enum Verdict: Equatable { case ok, tooSoon, full, rateLimited, own }
@@ -66,14 +72,12 @@ public struct BridgeLimiter: Equatable {
 
     public mutating func check(npub: String, own: String?, now: Date) -> Verdict {
         if npub == own { return .own }
+        lastDial = lastDial.filter { now.timeIntervalSince($0.value) < Self.slotTTL }
+        if let last = lastDial[npub], now.timeIntervalSince(last) < Self.minRedial { return .tooSoon }
+        if lastDial[npub] == nil, lastDial.count >= Self.maxPeers { return .full }
         if now.timeIntervalSince(windowStart) >= 1 { windowStart = now; inWindow = 0 }
         guard inWindow < Self.perSecond else { return .rateLimited }
         inWindow += 1
-        if let last = lastDial[npub] {
-            guard now.timeIntervalSince(last) >= Self.minRedial else { return .tooSoon }
-        } else if lastDial.count >= Self.maxPeers {
-            return .full
-        }
         lastDial[npub] = now
         return .ok
     }
@@ -82,14 +86,42 @@ public struct BridgeLimiter: Equatable {
     public mutating func reset() { self = BridgeLimiter() }
 }
 
+/// The node's answer to `hello`, refreshed at most once a second (Tron M1:
+/// a hello must never cost an engine call of its own).
+struct NodeInfoCache: Equatable {
+    static let maxAge: TimeInterval = 1
+    var reply: Data?
+    var at = Date.distantPast
+    var refreshing = false
+
+    /// Whether a refresh should start now.
+    mutating func needsRefresh(now: Date) -> Bool {
+        guard !refreshing, now.timeIntervalSince(at) >= Self.maxAge else { return false }
+        refreshing = true
+        return true
+    }
+
+    mutating func store(_ d: Data, now: Date) { reply = d; at = now; refreshing = false }
+}
+
 /// The socket half, in the tunnel next to the node.
+///
+/// Threads: the socket queue only parses, limits and answers from the cache;
+/// every engine call (status, transports, connect) runs on ONE serial queue
+/// with a bounded backlog, so no burst of packets can pile up blocked threads.
 public final class BridgeControlService: @unchecked Sendable {
+    static let maxBacklog = 16
+    static let maxWaiters = 8
+
     private let engine: NearbyEngine
     private let queue = DispatchQueue(label: "fipsnode.bridge")
-    private let dialQueue = DispatchQueue(label: "fipsnode.bridge.dial", attributes: .concurrent)
+    private let engineQueue = DispatchQueue(label: "fipsnode.bridge.engine")
     private var fd: Int32 = -1
     private var source: DispatchSourceRead?
     private var limiter = BridgeLimiter()
+    private var cache = NodeInfoCache()
+    private var waiters: [sockaddr_in] = []
+    private var backlog = 0
     private let port: UInt16
 
     public convenience init(node: NearbyNode, port: UInt16 = BridgeControl.port) {
@@ -105,7 +137,7 @@ public final class BridgeControlService: @unchecked Sendable {
     public func start() {
         queue.async { [self] in
             guard fd < 0 else { return }
-            limiter.reset()
+            limiter.reset(); cache = NodeInfoCache(); waiters = []
             let s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
             guard s >= 0 else { return }
             var a = NearbyRelay.loopback(port: port)
@@ -143,40 +175,67 @@ public final class BridgeControlService: @unchecked Sendable {
         }
     }
 
+    /// On `queue`.
     private func handle(_ req: BridgeControl.Request, from: sockaddr_in) {
         switch req {
         case .hello:
-            // status/udpPort block up to 2 s each: off the socket queue.
-            dialQueue.async { [self] in
-                let st = engine.status()
-                guard st.running, let npub = st.npub else { send(BridgeControl.reply(["op": "node", "running": false]), to: from); return }
-                var o: [String: Any] = ["op": "node", "running": true, "npub": npub]
-                if let p = engine.udpPort() { o["udp"] = Int(p) }
-                send(BridgeControl.reply(o), to: from)
+            let now = Date()
+            if let r = cache.reply, now.timeIntervalSince(cache.at) < 30 {
+                send(r, to: from)            // answer from the cache, even if a refresh is due
+            } else if waiters.count < Self.maxWaiters {
+                waiters.append(from)         // first hello (or a long-idle node): answer after the refresh
             }
+            if cache.needsRefresh(now: now) { refreshInfo() }
         case let .dial(npub, port):
-            let own = engine.status().npub
-            let verdict = limiter.check(npub: npub, own: own, now: Date())
+            // Limiter first, engine never: own npub comes from the cache.
+            let verdict = limiter.check(npub: npub, own: cachedOwnNpub, now: Date())
             guard verdict == .ok, let address = BridgeControl.relayAddress(port) else {
                 send(BridgeControl.reply(["op": "dial", "npub": npub, "rc": -2, "why": "\(verdict)"]), to: from); return
             }
-            dialQueue.async { [self] in
+            guard backlog < Self.maxBacklog else {
+                send(BridgeControl.reply(["op": "dial", "npub": npub, "rc": -2, "why": "busy"]), to: from); return
+            }
+            backlog += 1
+            engineQueue.async { [self] in
                 let rc = engine.connectBridge(npub: npub, address: address)
                 NearbyLog.line("bridge dial \(npub.prefix(12))… at \(address) rc \(rc)")
-                send(BridgeControl.reply(["op": "dial", "npub": npub, "rc": Int(rc)]), to: from)
+                queue.async { [self] in
+                    backlog -= 1
+                    send(BridgeControl.reply(["op": "dial", "npub": npub, "rc": Int(rc)]), to: from)
+                }
             }
         }
     }
 
-    private func send(_ d: Data, to: sockaddr_in) {
-        queue.async { [self] in
-            guard fd >= 0 else { return }
-            var to = to
-            _ = d.withUnsafeBytes { b in
-                withUnsafePointer(to: &to) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    sendto(fd, b.baseAddress, d.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-                } }
+    private var cachedOwnNpub: String?
+
+    /// On `queue`: one refresh at a time, on the engine queue.
+    private func refreshInfo() {
+        engineQueue.async { [self] in
+            let npub = engine.ownNpub()        // statusJSON only: never blocks
+            var o: [String: Any] = ["op": "node", "running": npub != nil]
+            if let npub {
+                o["npub"] = npub
+                if let p = engine.udpPort() { o["udp"] = Int(p) }
             }
+            let reply = BridgeControl.reply(o)
+            queue.async { [self] in
+                cache.store(reply, now: Date())
+                cachedOwnNpub = npub
+                let w = waiters; waiters = []
+                w.forEach { send(reply, to: $0) }
+            }
+        }
+    }
+
+    /// On `queue`.
+    private func send(_ d: Data, to: sockaddr_in) {
+        guard fd >= 0 else { return }
+        var to = to
+        _ = d.withUnsafeBytes { b in
+            withUnsafePointer(to: &to) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                sendto(fd, b.baseAddress, d.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            } }
         }
     }
 }

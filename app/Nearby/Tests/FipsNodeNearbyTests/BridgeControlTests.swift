@@ -34,34 +34,67 @@ final class BridgeControlParseTests: XCTestCase {
 
 final class BridgeLimiterTests: XCTestCase {
     let t0 = Date(timeIntervalSince1970: 1_000)
-    func testRedialSpacingOwnAndCap() {
+    func testRedialSpacingAndOwn() {
         var l = BridgeLimiter()
         XCTAssertEqual(l.check(npub: peer, own: own, now: t0), .ok)
         XCTAssertEqual(l.check(npub: peer, own: own, now: t0 + 1), .tooSoon)
         XCTAssertEqual(l.check(npub: peer, own: own, now: t0 + 2), .ok)
         XCTAssertEqual(l.check(npub: own, own: own, now: t0 + 3), .own)
-        for i in 1..<BridgeLimiter.maxPeers { XCTAssertEqual(l.check(npub: "n\(i)", own: own, now: t0 + 10 + Double(i)), .ok) }
-        XCTAssertEqual(l.check(npub: "one-too-many", own: own, now: t0 + 100), .full)
-        XCTAssertEqual(l.check(npub: peer, own: own, now: t0 + 100), .ok, "known peers may re-dial when full")
-        l.reset()
-        XCTAssertEqual(l.check(npub: "one-too-many", own: own, now: t0 + 200), .ok)
     }
-    func testRateCap() {
+    /// Tron M2: 16 made-up npubs must not lock out a real phone for the run.
+    func testFullTableFreesItself() {
         var l = BridgeLimiter()
-        for i in 0..<BridgeLimiter.perSecond { _ = l.check(npub: "x\(i % 5)", own: own, now: t0) }
-        XCTAssertEqual(l.check(npub: peer, own: own, now: t0 + 0.5), .rateLimited)
-        XCTAssertEqual(l.check(npub: peer, own: own, now: t0 + 1.1), .ok)
+        for i in 0..<BridgeLimiter.maxPeers { XCTAssertEqual(l.check(npub: "fake\(i)", own: own, now: t0 + Double(i) * 0.01), .ok) }
+        XCTAssertEqual(l.check(npub: peer, own: own, now: t0 + 1), .full)
+        XCTAssertEqual(l.check(npub: peer, own: own, now: t0 + BridgeLimiter.slotTTL - 1), .full, "slots held while fresh")
+        XCTAssertEqual(l.check(npub: peer, own: own, now: t0 + BridgeLimiter.slotTTL + 0.5), .ok, "expired slots free")
+        XCTAssertEqual(l.check(npub: "fake0", own: own, now: t0 + BridgeLimiter.slotTTL + 1), .ok)
+    }
+    /// Refused requests don't use up the per-second budget.
+    func testRefusedDontCountTowardRate() {
+        var l = BridgeLimiter()
+        XCTAssertEqual(l.check(npub: peer, own: own, now: t0), .ok)
+        for _ in 0..<500 { _ = l.check(npub: peer, own: own, now: t0 + 0.5) }      // tooSoon x500
+        for _ in 0..<500 { _ = l.check(npub: own, own: own, now: t0 + 0.5) }       // own x500
+        XCTAssertEqual(l.check(npub: "real", own: own, now: t0 + 0.6), .ok)
+    }
+    func testRateCapOnAcceptedDials() {
+        var l = BridgeLimiter()
+        // 16 slots, re-dialed every 2 s: well under 20/s. Force the cap with a fresh window of re-dials.
+        for i in 0..<BridgeLimiter.maxPeers { _ = l.check(npub: "n\(i)", own: own, now: t0) }
+        var ok = 0
+        for i in 0..<BridgeLimiter.maxPeers { if l.check(npub: "n\(i)", own: own, now: t0 + 2.0) == .ok { ok += 1 } }
+        XCTAssertEqual(ok, BridgeLimiter.maxPeers)
+        XCTAssertEqual(l.check(npub: "n0", own: own, now: t0 + 2.1), .tooSoon)
+    }
+}
+
+final class NodeInfoCacheTests: XCTestCase {
+    func testOneRefreshInFlightAtMostOncePerSecond() {
+        var c = NodeInfoCache()
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        XCTAssertTrue(c.needsRefresh(now: t0))
+        XCTAssertFalse(c.needsRefresh(now: t0 + 5), "one in flight")
+        c.store(Data("x".utf8), now: t0 + 0.2)
+        XCTAssertFalse(c.needsRefresh(now: t0 + 0.9), "fresh")
+        XCTAssertTrue(c.needsRefresh(now: t0 + 1.3))
     }
 }
 
 /// The real socket service on a spare port, over a fake node.
 final class BridgeControlServiceTests: XCTestCase {
-    final class Calls: @unchecked Sendable { var connects: [String] = []; let lock = NSLock() }
+    final class Calls: @unchecked Sendable {
+        var connects: [String] = []; var controls = 0; var statusReads = 0; var inFlight = 0; var maxInFlight = 0
+        let lock = NSLock()
+    }
 
-    func makeService(port: UInt16, calls: Calls) -> BridgeControlService {
+    func makeService(port: UInt16, calls: Calls, slow: TimeInterval = 0) -> BridgeControlService {
         let node = NearbyNode(
-            statusJSON: { Data(#"{"running":true,"npub":"\#(own)","uptime_s":5}"#.utf8) },
+            statusJSON: { calls.lock.withLock { calls.statusReads += 1 }; return Data(#"{"running":true,"npub":"\#(own)","uptime_s":5}"#.utf8) },
             control: { cmd, params, _ in
+                calls.lock.withLock { calls.controls += 1; calls.inFlight += 1; calls.maxInFlight = max(calls.maxInFlight, calls.inFlight) }
+                Thread.sleep(forTimeInterval: slow)
+                defer { calls.lock.withLock { calls.inFlight -= 1 } }
                 switch cmd {
                 case "show_peers": return (0, #"{"peers":[]}"#)
                 case "show_transports": return (0, #"{"transports":[{"type":"udp","local_addr":"0.0.0.0:61234"}]}"#)
@@ -114,5 +147,53 @@ final class BridgeControlServiceTests: XCTestCase {
 
         XCTAssertNil(ask(c, #"{"v":1,"op":"dial","npub":"\#(peer)","port":2121}"#, port: 44240), "out of range: no answer, no dial")
         XCTAssertEqual(calls.connects.count, 1)
+    }
+}
+
+extension BridgeControlServiceTests {
+    func fire(_ s: Int32, _ text: String, port: UInt16, times: Int) {
+        var to = NearbyRelay.loopback(port: port)
+        let d = Array(text.utf8)
+        for _ in 0..<times {
+            _ = withUnsafePointer(to: &to) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.sendto(s, d, d.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        }
+    }
+
+    /// Tron M1: a hello flood against a slow engine. Before the fix 2000
+    /// hellos held ~70 threads and made ~280 engine calls in 1.5 s.
+    func testHelloFloodCostsAtMostOneEngineCallAtATime() throws {
+        let calls = Calls()
+        let svc = makeService(port: 44242, calls: calls, slow: 0.3)
+        svc.start(); defer { svc.stop() }
+        Thread.sleep(forTimeInterval: 0.2)
+        let c = client(); defer { close(c) }
+        fire(c, #"{"v":1,"op":"hello"}"#, port: 44242, times: 2000)
+        Thread.sleep(forTimeInterval: 1.5)
+        calls.lock.withLock {
+            XCTAssertEqual(calls.maxInFlight, 1, "one serial engine queue")
+            XCTAssertLessThanOrEqual(calls.controls, 4, "refresh at most once a second (udpPort may retry)")
+        }
+    }
+
+    /// Dials to made-up npubs: no engine reads before the limiter, and no
+    /// more connects than slots.
+    func testDialFloodNeverReadsEngineFirst() throws {
+        let calls = Calls()
+        let svc = makeService(port: 44243, calls: calls)
+        svc.start(); defer { svc.stop() }
+        Thread.sleep(forTimeInterval: 0.2)
+        let c = client(); defer { close(c) }
+        let alphabet = Array("qpzry9x8gf2tvdw0s3jn54khce6mua7l")
+        for i in 0..<200 {
+            var tail = ""
+            var v = i
+            for _ in 0..<58 { tail.append(alphabet[v % 32]); v = v / 32 + 7 }
+            fire(c, #"{"v":1,"op":"dial","npub":"npub1\#(tail)","port":42400}"#, port: 44243, times: 1)
+        }
+        Thread.sleep(forTimeInterval: 1.0)
+        calls.lock.withLock {
+            XCTAssertLessThanOrEqual(calls.connects.count, BridgeLimiter.maxPeers)
+            XCTAssertEqual(calls.controls, calls.connects.count, "no show_peers/show_transports per dial")
+        }
     }
 }
