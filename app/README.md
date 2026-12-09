@@ -1,7 +1,9 @@
 # FIPS Node (beta): iOS app (S2)
 
 Container app `com.havenapp.fipsnode` + packet tunnel `com.havenapp.fipsnode.tunnel`,
-team 525WQ48Y72, dev signing only (no App Store Connect record, no TestFlight).
+team 525WQ48Y72. Internal TestFlight only (App Store Connect app "FIPS beta", Internal group):
+builds 0.1.0 (2) and (3, adds the Bluetooth LE lane). Never submitted for review. Device builds
+from `scripts/build.sh` are dev-signed.
 Template: Ted's S0 spike (`REPOS/fips-node-ios-ted-s0`).
 
 - **Node tab**: Tao's `FipsNodeStatusRoot` (switch, real stats, 3D mesh). `App/TunnelSource.swift`

@@ -3,7 +3,8 @@
 The home Mac as a full FIPS node, so the iPhone's FIPS Node can link to it.
 App `com.havenapp.fipsnode.mac` + packet tunnel app extension
 `com.havenapp.fipsnode.mac.tunnel` (NEPacketTunnelProvider), team 525WQ48Y72.
-Dev signing only: no App Store Connect record, no TestFlight.
+Dev signing only: the Mac app has no App Store Connect record and no TestFlight
+build. (The iOS app is on internal TestFlight, builds 2 and 3; see `app/README.md`.)
 
 - **Node**: Tao's `FipsNodeStatusRoot` over `App/TunnelSource.swift` (a copy of
   the iOS one in `app/`, checking the Mac rules).
