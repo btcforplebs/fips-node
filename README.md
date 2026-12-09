@@ -9,5 +9,9 @@ and no account keys. The mesh key is its own.
 - `app/`: the container app and the packet tunnel extension, still to come
   (S2 and later).
 
+Folder: `~/.buzz/REPOS/fips-apple` (iOS and Mac), renamed from `fips-node-ios`
+to match `fips-android`. Bundle IDs, app group and the name "FIPS Node" are
+unchanged.
+
 This is a local repository only. It has no remote yet, because pushing would
 publish it.
