@@ -447,3 +447,23 @@ final class ReviewFixTests: XCTestCase {
         XCTAssertEqual(got, ["engine"])
     }
 }
+
+/// iPhone 12-09: a tunnel restart moved the radio port and the lane kept
+/// building relays for the old one.
+final class NodeRestartTests: XCTestCase {
+    private func info(_ k: UInt8, _ port: UInt16?) -> NodeBridgeWire.NodeInfo {
+        .init(npub: "n", pubkey: [UInt8](repeating: k, count: 32), radioPort: port)
+    }
+    func testFirstAnswerIsNotARestart() {
+        XCTAssertFalse(BLELane.nodeChanged(from: nil, to: info(1, 5000)))
+    }
+    func testSameNodeSamePortIsNotARestart() {
+        XCTAssertFalse(BLELane.nodeChanged(from: info(1, 5000), to: info(1, 5000)))
+    }
+    func testNewPortIsARestart() {
+        XCTAssertTrue(BLELane.nodeChanged(from: info(1, 5000), to: info(1, 5001)))
+    }
+    func testNewKeyIsARestart() {
+        XCTAssertTrue(BLELane.nodeChanged(from: info(1, 5000), to: info(2, 5000)))
+    }
+}

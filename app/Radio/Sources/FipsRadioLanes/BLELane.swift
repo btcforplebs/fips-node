@@ -118,7 +118,11 @@ public final class BLELane: NSObject, @unchecked Sendable {
 
     // MARK: node
 
-    /// Hello until the node answers with its key and radio port (every 5 s).
+    /// Hello every 5 s for as long as the lane runs, not only until the
+    /// node first answers: the radio instance binds `[::]:0`, so each tunnel
+    /// restart moves it to a new port, and every relay made for the old one
+    /// then sends into nothing and drops the engine's packets as strangers
+    /// (S3). Seen on iPhone 12-09: links opened and never confirmed.
     private func askNode() {
         guard running else { return }
         linkQueue.async { [self] in
@@ -128,26 +132,40 @@ public final class BLELane: NSObject, @unchecked Sendable {
                 if let info, info.radioPort != nil {
                     nodeReady(info)
                 } else {
+                    if status.nodeReady, book != nil { book?.closeAll("node went away"); book = nil; refreshLinks() }
+                    node = nil
                     status.nodeReady = false
                     status.nodeNote = info == nil ? "FIPS Node is off" : "Node needs a restart for Bluetooth"
                     publish()
-                    let t = DispatchSource.makeTimerSource(queue: queue)
-                    t.schedule(deadline: .now() + 5)
-                    t.setEventHandler { [weak self] in self?.askNode() }
-                    helloTimer?.cancel()
-                    helloTimer = t
-                    t.resume()
                 }
+                let t = DispatchSource.makeTimerSource(queue: queue)
+                t.schedule(deadline: .now() + Self.helloEvery)
+                t.setEventHandler { [weak self] in self?.askNode() }
+                helloTimer?.cancel()
+                helloTimer = t
+                t.resume()
             }
         }
     }
 
+    static let helloEvery: TimeInterval = 5
+
+    /// Whether the node behind the bridge is no longer the one the relays
+    /// were made for: a new key, or the same key on a new radio port (a
+    /// tunnel restart). Either way every open session is dead.
+    static func nodeChanged(from old: NodeBridgeWire.NodeInfo?, to new: NodeBridgeWire.NodeInfo) -> Bool {
+        guard let old else { return false }
+        return old.pubkey != new.pubkey || old.radioPort != new.radioPort
+    }
+
     private func nodeReady(_ info: NodeBridgeWire.NodeInfo) {
-        let restarted = node.map { $0.pubkey != info.pubkey } ?? false
+        let restarted = Self.nodeChanged(from: node, to: info)
+        let first = node == nil
         node = info
         status.nodeReady = true
         status.nodeNote = nil
-        if restarted { book?.closeAll("node key changed"); book = nil }
+        if restarted { book?.closeAll("node restarted"); book = nil; refreshLinks() }
+        guard first || restarted || book == nil else { return }
         if book == nil {
             let b = LinkBook(ourKey: info.pubkey) { [weak self] s, key, done in self?.linkToNode(s, key, done) }
             b.onChange = { [weak self] in self?.queue.async { self?.refreshLinks() } }
@@ -168,8 +186,15 @@ public final class BLELane: NSObject, @unchecked Sendable {
     private func linkToNode(_ s: PeerSession, _ key: [UInt8], _ done: @escaping (EngineLink?) -> Void) {
         guard let npub = Npub.encode(key) else { done(nil); return }
         linkQueue.async { [self] in
-            var info = queue.sync { node }
-            if info?.radioPort == nil { info = bridge.hello() }
+            // Ask now rather than trust the cached port: a restart may have
+            // moved it since the last hello. A mismatch is left to askNode,
+            // which closes every session made for the old node.
+            let known = queue.sync { node }
+            let info = bridge.hello()
+            if let info, Self.nodeChanged(from: known, to: info) {
+                queue.async { self.note("node changed, redial later") }
+                done(nil); return
+            }
             guard let rp = info?.radioPort, let relay = RadioRelay(enginePort: rp) else {
                 queue.async { self.note("no relay for \(npub.prefix(14))…") }
                 done(nil); return
