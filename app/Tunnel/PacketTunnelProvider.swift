@@ -71,6 +71,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return (rc, out.map { String(cString: $0) } ?? "")
         }))
 
+    /// Bridge port 127.0.0.1:4240 (app/Nearby BridgeControl): an app open on
+    /// screen that carries the radio hop asks "who are you" and "dial this
+    /// neighbour at my relay", so it links with no pasting and no backoff.
+    private lazy var bridge = BridgeControlService(node: NearbyNode(
+        statusJSON: { FipsNodeStatusJSON().map { p in defer { FipsNodeFreeString(p) }; return Data(String(cString: p).utf8) } },
+        control: { cmd, params, ms in
+            var out: UnsafeMutablePointer<CChar>?
+            let rc = FipsNodeControl(cmd, params, ms, &out)
+            defer { FipsNodeFreeString(out) }
+            return (rc, out.map { String(cString: $0) } ?? "")
+        }))
+
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         FipsNodeSetLogCallback(logLine, nil, "info")
         let store = NodeKeyStore(accessGroup: FipsNodeShared.keyAccessGroup)
@@ -125,6 +137,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 completionHandler(nil)
                 NearbyLog.sink = { LogRing.shared.append($0) }
                 self.nearby.nodeStarted()
+                self.bridge.start()
             }
         }
     }
@@ -161,6 +174,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         log.notice("stop reason \(reason.rawValue)")
         pathMonitor.cancel()
         nearby.nodeStopped()
+        bridge.stop()
         FipsNodeStop()
         completionHandler()
     }

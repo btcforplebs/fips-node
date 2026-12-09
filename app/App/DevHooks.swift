@@ -16,6 +16,12 @@ import FipsNodeSettings
 enum DevHooks {
     static func run(app: AppModel) {
         let d = UserDefaults.standard
+        // `-resetConfig YES`: back to the starter YAML (no peers), for a fresh test pair.
+        if d.bool(forKey: "resetConfig") {
+            app.yaml = NodeConfig.starterYAML
+            Probe.log("resetConfig ok problem=\(app.configProblem ?? "none")")
+            Task { await app.source?.restartIfRunning() }
+        }
         if let link = d.string(forKey: "addPeerLink"), !link.isEmpty {
             do {
                 let parsed = try PeerLink.parse(link)

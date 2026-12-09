@@ -14,6 +14,9 @@ protocol NearbyEngine: AnyObject {
     /// Dial `npub` at a private or link-local IPv4 on a hotspot / shared
     /// Wi-Fi. 0, or a negative code. Blocks up to 10 s.
     func connectLocal(npub: String, address: String) -> Int32
+    /// Dial `npub` at a bridge app's relay `127.0.0.1:<42100-42899>`
+    /// (BridgeControl). 0, or a negative code. Blocks up to 10 s.
+    func connectBridge(npub: String, address: String) -> Int32
 }
 
 struct NearbyEngineStatus: Equatable {
@@ -83,6 +86,11 @@ final class FipsNodeEngine: NearbyEngine {
         return dial(npub: npub, address: address)
     }
 
+    func connectBridge(npub: String, address: String) -> Int32 {
+        guard Self.isBridgeRelay(address) else { return Self.errBadAddress }
+        return dial(npub: npub, address: address)
+    }
+
     private func dial(npub: String, address: String) -> Int32 {
         guard NearbyAdvert.isNpub(npub), let params = Self.connectParams(npub: npub, address: address) else { return Self.errBadNpub }
         return node.control("connect", params, 10_000).rc
@@ -126,6 +134,12 @@ final class FipsNodeEngine: NearbyEngine {
     static func isLoopbackRelay(_ address: String, open: Set<UInt16> = NearbyRelay.openPorts) -> Bool {
         guard address.hasPrefix("127.0.0.1:"), let p = UInt16(address.dropFirst("127.0.0.1:".count)) else { return false }
         return p != 0 && open.contains(p)
+    }
+
+    /// `127.0.0.1:<port>` with the port in the bridge range, and nothing else.
+    static func isBridgeRelay(_ address: String) -> Bool {
+        guard address.hasPrefix("127.0.0.1:"), let p = UInt16(address.dropFirst("127.0.0.1:".count)) else { return false }
+        return BridgeControl.relayPorts.contains(p)
     }
 
     /// `a.b.c.d:port` with a private or link-local IPv4 (NearbyLAN.isNearbyV4)

@@ -69,3 +69,18 @@ advert, so it also finds Nostr Vault phones on iOS and Android.
   same package runs in the app instead (only while it's on screen, as NV).
 - The extension's `0.0.0.0` socket reaching `172.20.10.x` over `bridge100`.
 - Memory: the tunnel was 31.8 of 50 MB before this.
+
+## Bridge port (127.0.0.1:4240) — apps that carry the radio hop
+
+An app open on screen (e.g. DTC Events, over Multipeer) can carry the node's
+links to nearby phones without any pasting. `BridgeControlService` runs in the
+tunnel next to the node, on a fixed loopback UDP port, loopback senders only:
+
+- `{"v":1,"op":"hello"}` → `{"v":1,"op":"node","running":true,"npub":<MESH npub>,"udp":<engine port>}`
+- `{"v":1,"op":"dial","npub":<neighbour>,"port":<42100-42899>}` → the engine
+  `connect`s to `127.0.0.1:<port>` at once (a runtime peer, never written to
+  the YAML; gone when the node restarts, so the app dials again).
+
+Limits: only the bridge port range, ≤16 distinct neighbours per node run, one
+dial per npub per 2 s, 20 requests/s. Any app on the phone can ask; the node's
+mesh npub is not secret, and Noise decides who a link is with.
