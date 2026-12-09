@@ -105,7 +105,8 @@ struct RootView: View {
         TabView {
             FipsNodeStatusRoot(source: app.source)
                 .tabItem { Label("Node", systemImage: "point.3.connected.trianglepath.dotted") }
-            FipsNodeSettingsView(yaml: $app.yaml, validator: EngineValidator(), phonePrivacy: true)
+            FipsNodeSettingsView(yaml: $app.yaml, validator: EngineValidator(), phonePrivacy: true,
+                                 control: app.source)
                 .tabItem { Label("Settings", systemImage: "gearshape") }
             if showAdvanced {
                 NavigationStack {
