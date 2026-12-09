@@ -130,16 +130,21 @@ struct RootView: View {
 }
 
 /// Behind Advanced: the node's details, every setting and the node key.
+/// The Node tab opens on Details: the home already has the one power switch.
 struct AdvancedTabs: View {
     @Bindable var app: AppModel
+    /// Remembers the last tab (`-fipsNode.advancedTab settings` for screenshots).
+    @AppStorage("fipsNode.advancedTab") private var tab = "node"
 
     var body: some View {
-        TabView {
-            FipsNodeStatusRoot(source: app.source)
+        TabView(selection: $tab) {
+            FipsNodeStatusRoot(source: app.source, detailsOnly: true)
                 .tabItem { Label("Node", systemImage: "point.3.connected.trianglepath.dotted") }
+                .tag("node")
             FipsNodeSettingsView(yaml: $app.yaml, validator: EngineValidator(), phonePrivacy: true,
                                  control: app.source)
                 .tabItem { Label("Settings", systemImage: "gearshape") }
+                .tag("settings")
             NavigationStack {
                 NodeKeyView(
                     store: app.keyStore,
@@ -151,6 +156,7 @@ struct AdvancedTabs: View {
                 .navigationTitle("Node Key")
             }
             .tabItem { Label("Key", systemImage: "key") }
+            .tag("key")
         }
     }
 }
