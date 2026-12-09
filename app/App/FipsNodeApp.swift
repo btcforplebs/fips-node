@@ -68,7 +68,9 @@ final class AppModel {
     func runDevHooks() {
         guard !hooksRan else { return }
         hooksRan = true
+        #if DEBUG
         DevHooks.run(app: self)
+        #endif
     }
 
     /// No set-up: the node key is made silently on first run.

@@ -12,6 +12,7 @@ import FipsNodeSettings
 ///   to that mesh address through the tunnel; and while the app is open, an
 ///   HTTP listener on the same port so the peer can dial in. Lines go to
 ///   Documents/probe.log (pull with `devicectl device copy from`).
+#if DEBUG
 @MainActor
 enum DevHooks {
     static func run(app: AppModel) {
@@ -59,13 +60,16 @@ enum DevHooks {
         }
     }
 }
+#endif
 
+/// Release keeps only `log`, as a no-op: no probe.log, no listener, no dialer.
 final class Probe: @unchecked Sendable {
     static let shared = Probe()
     private var listener: NWListener?
     private var timer: Timer?
 
     static func log(_ s: String) {
+        #if DEBUG
         let line = "\(ISO8601DateFormatter().string(from: Date())) \(s)\n"
         guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
         let url = dir.appendingPathComponent("probe.log")
@@ -74,7 +78,10 @@ final class Probe: @unchecked Sendable {
         } else {
             try? Data(line.utf8).write(to: url)
         }
+        #endif
     }
+
+    #if DEBUG
 
     @MainActor func start(target: String, port: UInt16) {
         do {
@@ -123,4 +130,5 @@ final class Probe: @unchecked Sendable {
         }
         conn.start(queue: .global())
     }
+    #endif
 }
