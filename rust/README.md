@@ -73,7 +73,7 @@ The Rust toolchain is pinned in `rust-toolchain.toml` (1.94.1).
 ## The engine: upstream master plus two patches
 
 The engine is **upstream jmcorgan/fips master at
-`a1ad22cd4414c6abbeff493c155ecf1182fda549`** (2026-12-08, 0.6.0-dev), which
+`62a10e769c3d324e35303c96748e0209f7d1bafe`** (2026-12-08, 0.6.0-dev), which
 `engine/UPSTREAM` records. The app launches on 0.6.0 and follows upstream
 master daily: `engine/fetch.sh --bump`, then `cargo test` and `./build_ios.sh`.
 Commit the new `engine/UPSTREAM`, and this sha, only when all of them pass.
