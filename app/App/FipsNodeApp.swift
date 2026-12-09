@@ -1,0 +1,153 @@
+import SwiftUI
+import FipsNode
+import FipsNodeStatus
+import FipsNodeSettings
+import FipsNodeKeys
+
+@main
+struct FipsNodeApp: App {
+    @State private var app = AppModel()
+    var body: some Scene {
+        WindowGroup {
+            RootView(app: app)
+                .preferredColorScheme(FipsNodeTheme.colorScheme)
+                .tint(FipsNodeTheme.cyan)
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class AppModel {
+    /// What Settings edits. Only a config that keeps ConfigRules is saved
+    /// and handed to the tunnel; otherwise `configProblem` says why.
+    var yaml: String {
+        didSet {
+            guard yaml != oldValue else { return }
+            check()
+        }
+    }
+
+    /// Save + hand to the tunnel only a config that keeps ConfigRules.
+    private func check() {
+        configProblem = ConfigRules.problem(yaml)
+        guard configProblem == nil, yaml != savedYAML else { return }
+        NodeConfig.save(yaml)
+        savedYAML = yaml
+        pushConfig()
+    }
+    /// The last config that kept the rules: what the node runs.
+    private(set) var savedYAML: String
+    var configProblem: String?
+    /// Set when the first key couldn't be made (Keychain locked); retried on
+    /// the next foreground.
+    var keyProblem: String?
+
+    let keyStore = NodeKeyStore(accessGroup: FipsNodeShared.keyAccessGroup)
+    @ObservationIgnored private(set) var source: TunnelSource!
+    @ObservationIgnored private var pushTask: Task<Void, Never>?
+
+    init() {
+        let start = NodeConfig.loadOrCreate()
+        yaml = start
+        savedYAML = start
+        configProblem = ConfigRules.problem(start)
+        source = TunnelSource(yaml: { [weak self] in self?.savedYAML ?? NodeConfig.starterYAML })
+        ensureKey()
+        // "Help route for others" writes its flag and the YAML; whichever
+        // lands second, check again so the pair is judged together.
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { if self?.configProblem != nil { self?.check() } }
+        }
+    }
+    @ObservationIgnored private var defaultsObserver: NSObjectProtocol?
+    @ObservationIgnored private var hooksRan = false
+    /// Dev launch arguments (DevHooks.swift); once per launch.
+    func runDevHooks() {
+        guard !hooksRan else { return }
+        hooksRan = true
+        DevHooks.run(app: self)
+    }
+
+    /// No set-up: the node key is made silently on first run.
+    func ensureKey() {
+        do { _ = try keyStore.loadOrGenerate(); keyProblem = nil }
+        catch { keyProblem = error.localizedDescription }
+    }
+
+    /// Debounced: form edits arrive per keystroke.
+    private func pushConfig() {
+        pushTask?.cancel()
+        pushTask = Task { [source] in
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else { return }
+            await source?.configChanged()
+        }
+    }
+
+    static func npub(for key: NodeKey) -> String? {
+        key.withEngineNsec { nsec in
+            guard let p = FipsNodeNpub(nsec) else { return nil }
+            defer { FipsNodeFreeString(p) }
+            return String(cString: p)
+        }
+    }
+}
+
+struct RootView: View {
+    @Bindable var app: AppModel
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// Simple by default (Logen d5ddd9f6): one switch, one status line, Link a
+    /// Device, and one closed Advanced row holding everything else.
+    var body: some View {
+        FipsNodeHome(yaml: $app.yaml, engine: app.source) {
+            AdvancedTabs(app: app)
+        }
+        .overlay(alignment: .top) {
+            if let problem = app.configProblem {
+                Label("Not saved: \(problem)", systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote).foregroundStyle(FipsNodeTheme.amber)
+                    .padding(10).background(FipsNodeTheme.panel, in: RoundedRectangle(cornerRadius: 10))
+                    .padding()
+            } else if let problem = app.keyProblem {
+                Label("Node key: \(problem)", systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote).foregroundStyle(FipsNodeTheme.amber)
+                    .padding(10).background(FipsNodeTheme.panel, in: RoundedRectangle(cornerRadius: 10))
+                    .padding()
+            }
+        }
+        .task { app.runDevHooks() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, app.keyProblem != nil { app.ensureKey() }
+        }
+    }
+}
+
+/// Behind Advanced: the node's details, every setting and the node key.
+struct AdvancedTabs: View {
+    @Bindable var app: AppModel
+
+    var body: some View {
+        TabView {
+            FipsNodeStatusRoot(source: app.source)
+                .tabItem { Label("Node", systemImage: "point.3.connected.trianglepath.dotted") }
+            FipsNodeSettingsView(yaml: $app.yaml, validator: EngineValidator(), phonePrivacy: true,
+                                 control: app.source)
+                .tabItem { Label("Settings", systemImage: "gearshape") }
+            NavigationStack {
+                NodeKeyView(
+                    store: app.keyStore,
+                    style: NodeKeyStyle(background: FipsNodeTheme.page, panel: FipsNodeTheme.panel,
+                                        accent: FipsNodeTheme.cyan, danger: FipsNodeTheme.red),
+                    npubFor: AppModel.npub(for:),
+                    onChange: { [source = app.source] in Task { await source?.restartIfRunning() } }
+                )
+                .navigationTitle("Node Key")
+            }
+            .tabItem { Label("Key", systemImage: "key") }
+        }
+    }
+}
