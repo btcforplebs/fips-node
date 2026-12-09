@@ -97,7 +97,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return fail(completionHandler, "Can't read the node key: \(error.localizedDescription)")
         }
         let conf = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration ?? [:]
-        // Plus the IPv6-only `radio` UDP instance for the app's Bluetooth
+        // Plus the non-accepting `radio` UDP instance for the app's Bluetooth
         // lane (app/Radio); never written back to the user's config.
         let yaml = RadioTransportYAML.inject(conf[FipsNodeShared.yamlKey] as? String ?? "")
         let ctx = Unmanaged.passUnretained(self).toOpaque()

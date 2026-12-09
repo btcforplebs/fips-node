@@ -11,12 +11,20 @@ import Darwin
 ///     node <- {"v":1,"op":"dial","npub":"…","rc":0}
 ///
 /// Radio lane (app/Radio, FipsRadioLanes: Bluetooth LE). The hello answer
-/// also carries `"radio":<port>`, the node's IPv6-only UDP instance
+/// also carries `"radio":<port>`, the node's non-accepting UDP instance
 /// (`RadioTransport`, `[::]`, mtu 1400). A dial with `"lane":"radio"` makes the
 /// engine dial `[::1]:<port>` from that instance (`udp/radio`), so a radio
 /// link never shares the internet socket and the internet never uses it:
 ///
 ///     app -> {"v":1,"op":"dial","lane":"radio","npub":"…","port":<relay port>}
+///     app -> {"v":1,"op":"linked","npub":"…","port":<relay port>}
+///     node <- {"v":1,"op":"linked","npub":"…","port":<relay port>,"up":true}
+///
+/// `linked` answers whether `npub` is an authenticated peer whose active
+/// link runs through `[::1]:<port>`: the lane closes a BLE session the
+/// engine never confirms (a fake advertiser can't hold a slot), and never
+/// lets a new one evict a confirmed one. Radio dials have their own limiter,
+/// so a BLE device cycling keys can't starve AWDL / bridge-app dials.
 ///
 /// `dial` makes the engine connect to `npub` at `127.0.0.1:<port>` right
 /// away (a runtime peer, never written to the YAML), so the link is up in
@@ -36,6 +44,8 @@ public enum BridgeControl {
         case dial(npub: String, port: UInt16)
         /// A radio relay on [::1], dialed from the `radio` UDP instance.
         case dialRadio(npub: String, port: UInt16)
+        /// Is `npub` an authenticated peer over the radio relay at `port`?
+        case linked(npub: String, port: UInt16)
     }
 
     public static func parse(_ d: Data) -> Request? {
@@ -43,10 +53,11 @@ public enum BridgeControl {
               (o["v"] as? NSNumber)?.intValue == 1, let op = o["op"] as? String else { return nil }
         switch op {
         case "hello": return .hello
-        case "dial":
+        case "dial", "linked":
             guard let n = o["npub"] as? String, NearbyAdvert.isNpub(n),
                   let p = (o["port"] as? NSNumber)?.intValue, p >= Int(relayPorts.lowerBound), p <= Int(relayPorts.upperBound)
             else { return nil }
+            if op == "linked" { return o["lane"] == nil ? .linked(npub: n, port: UInt16(p)) : nil }
             switch o["lane"] as? String {
             case nil: return .dial(npub: n, port: UInt16(p))
             case "radio": return .dialRadio(npub: n, port: UInt16(p))
@@ -136,6 +147,8 @@ public final class BridgeControlService: @unchecked Sendable {
     private var fd: Int32 = -1
     private var source: DispatchSourceRead?
     private var limiter = BridgeLimiter()
+    /// Radio (BLE) dials: their own budget (Tron S2).
+    private var radioLimiter = BridgeLimiter()
     private var cache = NodeInfoCache()
     private var waiters: [sockaddr_in] = []
     private var backlog = 0
@@ -154,7 +167,7 @@ public final class BridgeControlService: @unchecked Sendable {
     public func start() {
         queue.async { [self] in
             guard fd < 0 else { return }
-            limiter.reset(); cache = NodeInfoCache(); waiters = []
+            limiter.reset(); radioLimiter.reset(); cache = NodeInfoCache(); waiters = []
             let s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
             guard s >= 0 else { return }
             var a = NearbyRelay.loopback(port: port)
@@ -207,13 +220,26 @@ public final class BridgeControlService: @unchecked Sendable {
             dial(npub: npub, address: BridgeControl.relayAddress(port), radio: false, from: from)
         case let .dialRadio(npub, port):
             dial(npub: npub, address: BridgeControl.radioRelayAddress(port), radio: true, from: from)
+        case let .linked(npub, port):
+            guard let address = BridgeControl.radioRelayAddress(port), backlog < Self.maxBacklog else {
+                send(BridgeControl.reply(["op": "linked", "npub": npub, "port": Int(port), "up": false, "why": "busy"]), to: from); return
+            }
+            backlog += 1
+            engineQueue.async { [self] in
+                let up = engine.radioLinked(npub: npub, address: address)
+                queue.async { [self] in
+                    backlog -= 1
+                    send(BridgeControl.reply(["op": "linked", "npub": npub, "port": Int(port), "up": up]), to: from)
+                }
+            }
         }
     }
 
     /// On `queue`.
     private func dial(npub: String, address: String?, radio: Bool, from: sockaddr_in) {
             // Limiter first, engine never: own npub comes from the cache.
-            let verdict = limiter.check(npub: npub, own: cachedOwnNpub, now: Date())
+            let verdict = radio ? radioLimiter.check(npub: npub, own: cachedOwnNpub, now: Date())
+                                : limiter.check(npub: npub, own: cachedOwnNpub, now: Date())
             guard verdict == .ok, let address else {
                 send(BridgeControl.reply(["op": "dial", "npub": npub, "rc": -2, "why": "\(verdict)"]), to: from); return
             }

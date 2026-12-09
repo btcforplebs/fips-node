@@ -25,6 +25,9 @@ protocol NearbyEngine: AnyObject {
     /// Dial `npub` at a radio relay `[::1]:<42100-42899>` from the `radio`
     /// instance (`udp/radio`). 0, or a negative code. Blocks up to 10 s.
     func connectRadio(npub: String, address: String) -> Int32
+    /// Whether `npub` is an authenticated peer whose active link's remote
+    /// address is `address` (a radio relay). Blocks up to ~4 s.
+    func radioLinked(npub: String, address: String) -> Bool
 }
 
 struct NearbyEngineStatus: Equatable {
@@ -114,6 +117,30 @@ final class FipsNodeEngine: NearbyEngine {
         return dial(npub: npub, address: address, transport: "udp/\(RadioTransport.instance)")
     }
 
+    func radioLinked(npub: String, address: String) -> Bool {
+        guard Self.isRadioRelay(address) else { return false }
+        let (rp, peers) = node.control("show_peers", nil, 2000)
+        guard rp == 0 else { return false }
+        let (rl, links) = node.control("show_links", nil, 2000)
+        guard rl == 0 else { return false }
+        return Self.isLinked(npub: npub, address: address, peers: Data(peers.utf8), links: Data(links.utf8))
+    }
+
+    /// `npub` is in show_peers and its `link_id` is a show_links entry whose
+    /// remote_addr is `address` and state is connected (pure, tested).
+    static func isLinked(npub: String, address: String, peers: Data, links: Data) -> Bool {
+        guard let p = (try? JSONSerialization.jsonObject(with: peers)) as? [String: Any],
+              let rows = p["peers"] as? [[String: Any]],
+              let peer = rows.first(where: { $0["npub"] as? String == npub }),
+              let linkID = (peer["link_id"] as? NSNumber)?.uint64Value,
+              let l = (try? JSONSerialization.jsonObject(with: links)) as? [String: Any],
+              let lrows = l["links"] as? [[String: Any]] else { return false }
+        return lrows.contains {
+            ($0["link_id"] as? NSNumber)?.uint64Value == linkID && $0["remote_addr"] as? String == address
+                && $0["state"] as? String == "connected"
+        }
+    }
+
     private func dial(npub: String, address: String, transport: String = "udp") -> Int32 {
         guard NearbyAdvert.isNpub(npub), let params = Self.connectParams(npub: npub, address: address, transport: transport) else { return Self.errBadNpub }
         return node.control("connect", params, 10_000).rc
@@ -141,7 +168,7 @@ final class FipsNodeEngine: NearbyEngine {
     }
 
     /// The first UDP transport's bound port in a `show_transports` answer,
-    /// never the IPv6-only `radio` instance (AWDL relays and bridge apps
+    /// never the `radio` instance (AWDL relays and bridge apps
     /// send to 127.0.0.1, which only the main instance hears).
     static func parseUDPPort(_ data: Data) -> UInt16? {
         guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],

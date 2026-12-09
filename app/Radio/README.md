@@ -15,8 +15,8 @@ upstream FIPS and Myco's Android `BleRadio` use. Design doc:
   `{"op":"dial","lane":"radio",…}`. The node then dials it from its `radio` UDP
   instance (`udp/radio`). The tunnel adds that instance to the YAML at start
   (`Shared/RadioTransportYAML.swift`):
-  - IPv6 only (`[::]:0`), MTU 1400.
-  - Never used for IPv4 peers such as the droplet.
+  - `[::]:0` (dual-stack on Darwin), MTU 1400, `accept_connections: false`: the node only dials relays; strangers get no link.
+  - Numeric IPv4 peers such as the droplet pick `main` by family.
   - The engine refuses a loopback-bound instance whenever a peer has an
     internet address, which is why it can't be `[::1]`.
 - **`PeerSession` speaks the L2CAP wire:**
@@ -32,8 +32,15 @@ upstream FIPS and Myco's Android `BleRadio` use. Design doc:
 - The FIPS service UUID `9C90B790-…`.
 - The L2CAP PSM on a readable GATT characteristic `ABDD3056-…` (2 bytes LE).
   iOS can't put Service Data in an advert.
-- Nothing else: no name, key or address. The exchange carries the node's
-  public MESH key only. This package never sees a secret key.
+- No name, key or address in the advert. But any phone that opens the PSM
+  gets the node's public MESH npub in the exchange, over an unencrypted
+  channel (the Myco wire is built that way), so the npub works as a stable
+  tag while the lane is on. Never the account key; this package never sees a
+  secret key.
+- A claimed key is believed only after the node confirms it (bridge
+  `linked`: the npub is an authenticated peer whose link runs through this
+  relay) within 15 s, or the session closes. A confirmed session is never
+  evicted by a newcomer; liveness is re-checked every 30 s.
 
 ## Directions
 

@@ -50,6 +50,8 @@ public final class BLELane: NSObject, @unchecked Sendable {
     private var dialing: [UUID: Dial] = [:]
     /// No redial of a peripheral before this.
     private var cooldown: [UUID: Date] = [:]
+    /// Centrals whose inbound session just ended: refused for a while.
+    private var inboundCooldown: [UUID: Date] = [:]
     private var publishedPSM: UInt16?
     private var service: CBMutableService?
 
@@ -178,6 +180,44 @@ public final class BLELane: NSObject, @unchecked Sendable {
                 relay.close(); done(nil); return
             }
             done(relay)
+            confirm(s, npub: npub, relayPort: relay.port, attempt: 0)
+        }
+    }
+
+    static let confirmWithin = 15     // seconds, one check per second
+    static let liveEvery: TimeInterval = 30
+
+    /// On linkQueue. The node must confirm `npub` as an authenticated peer
+    /// over THIS relay within `confirmWithin` s, or the session closes: a
+    /// fake advertiser (or a claimed key) can't hold a slot (Tron M2). Once
+    /// confirmed, a liveness check every 30 s closes a session whose link
+    /// the node lost twice in a row.
+    private func confirm(_ s: PeerSession, npub: String, relayPort: UInt16, attempt: Int, misses: Int = 0) {
+        guard s.state == .linked else { return }
+        let up = bridge.linked(npub: npub, relayPort: relayPort) ?? false
+        if !s.confirmed {
+            if up {
+                s.markConfirmed()
+                queue.async { self.note("confirmed \(npub.prefix(14))… \(s.tag)"); self.refreshLinks() }
+                linkQueue.asyncAfter(deadline: .now() + Self.liveEvery) { [weak self, weak s] in
+                    guard let self, let s else { return }
+                    self.confirm(s, npub: npub, relayPort: relayPort, attempt: 0)
+                }
+            } else if attempt + 1 >= Self.confirmWithin {
+                s.close("node never confirmed the peer")
+            } else {
+                linkQueue.asyncAfter(deadline: .now() + 1) { [weak self, weak s] in
+                    guard let self, let s else { return }
+                    self.confirm(s, npub: npub, relayPort: relayPort, attempt: attempt + 1)
+                }
+            }
+            return
+        }
+        let m = up ? 0 : misses + 1
+        if m >= 2 { s.close("node lost the link"); return }
+        linkQueue.asyncAfter(deadline: .now() + Self.liveEvery) { [weak self, weak s] in
+            guard let self, let s else { return }
+            self.confirm(s, npub: npub, relayPort: relayPort, attempt: 0, misses: m)
         }
     }
 
@@ -237,6 +277,7 @@ public final class BLELane: NSObject, @unchecked Sendable {
             endDial(id, "connect timed out")
         }
         cooldown = cooldown.filter { $0.value > now }
+        inboundCooldown = inboundCooldown.filter { $0.value > now }
         c.stopScan()
         c.scanForPeripherals(withServices: [Self.fipsService], options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
     }
@@ -332,19 +373,15 @@ extension BLELane: CBCentralManagerDelegate, CBPeripheralDelegate {
         let s = PeerSession(channel: L2CAPByteChannel(channel: channel, keepAlive: p), direction: .outbound,
                             ourKey: node.pubkey, tag: "out \(id.uuidString.prefix(8))")
         dialing[id]?.session = s
-        if book.add(s) {
-            let closer = s.onClosed
-            s.onClosed = { [weak self] s, why in
-                closer?(s, why)
-                self?.queue.async {
-                    guard let self, let d = self.dialing[id], d.session === s else { return }
-                    self.central?.cancelPeripheralConnection(d.peripheral)
-                    self.endDial(id, why)
-                }
+        // The end hook goes in before start(), so no close slips past it and
+        // leaves a dial rescan never expires (Tron S1). Ending sets the
+        // peripheral's cooldown.
+        book.add(s) { [weak self, weak s] why in
+            self?.queue.async {
+                guard let self, let d = self.dialing[id], d.session == nil || d.session === s else { return }
+                self.central?.cancelPeripheralConnection(d.peripheral)
+                self.endDial(id, why)
             }
-        } else {
-            central?.cancelPeripheralConnection(p)
-            endDial(id, "lane full")
         }
     }
 }
@@ -386,8 +423,17 @@ extension BLELane: CBPeripheralManagerDelegate {
 
     public func peripheralManager(_ pm: CBPeripheralManager, didOpen channel: CBL2CAPChannel?, error: Error?) {
         guard running, let book, let node, let channel, error == nil else { return }
-        let s = PeerSession(channel: L2CAPByteChannel(channel: channel, keepAlive: nil), direction: .inbound,
-                            ourKey: node.pubkey, tag: "in \(channel.peer.identifier.uuidString.prefix(8))")
-        book.add(s)
+        let central = channel.peer.identifier
+        let byteChannel = L2CAPByteChannel(channel: channel, keepAlive: nil)
+        if let until = inboundCooldown[central], until > Date() {
+            byteChannel.close()
+            return
+        }
+        let s = PeerSession(channel: byteChannel, direction: .inbound,
+                            ourKey: node.pubkey, tag: "in \(central.uuidString.prefix(8))")
+        book.add(s) { [weak self] why in
+            guard why != "lane off" else { return }
+            self?.queue.async { self?.inboundCooldown[central] = Date().addingTimeInterval(Self.redialAfter) }
+        }
     }
 }

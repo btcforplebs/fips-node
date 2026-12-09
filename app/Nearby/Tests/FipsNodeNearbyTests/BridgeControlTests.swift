@@ -241,3 +241,28 @@ final class BridgeRadioLaneTests: XCTestCase {
         XCTAssertEqual(p, #"{"address":"[::1]:42402","npub":"\#(peer)","transport":"udp\/radio"}"#)
     }
 }
+
+/// Tron M2: the lane believes a claimed key only once the node says the npub
+/// is an authenticated peer whose active link runs through that relay.
+final class BridgeLinkedTests: XCTestCase {
+    func j(_ s: String) -> Data { Data(s.utf8) }
+
+    func testParseLinked() {
+        XCTAssertEqual(BridgeControl.parse(j(#"{"v":1,"op":"linked","npub":"\#(peer)","port":42402}"#)), .linked(npub: peer, port: 42402))
+        XCTAssertNil(BridgeControl.parse(j(#"{"v":1,"op":"linked","npub":"\#(peer)","port":4240}"#)), "range applies")
+        XCTAssertNil(BridgeControl.parse(j(#"{"v":1,"op":"linked","lane":"radio","npub":"\#(peer)","port":42402}"#)))
+    }
+
+    let peers = Data(#"{"peers":[{"npub":"\#(peer)","link_id":7},{"npub":"\#(own)","link_id":8}]}"#.utf8)
+
+    func testLinkedOnlyThroughThatRelay() {
+        let links = Data(#"{"links":[{"link_id":7,"remote_addr":"[::1]:42402","state":"connected"},{"link_id":8,"remote_addr":"162.243.8.222:2121","state":"connected"}]}"#.utf8)
+        XCTAssertTrue(FipsNodeEngine.isLinked(npub: peer, address: "[::1]:42402", peers: peers, links: links))
+        XCTAssertFalse(FipsNodeEngine.isLinked(npub: peer, address: "[::1]:42403", peers: peers, links: links), "another relay")
+        XCTAssertFalse(FipsNodeEngine.isLinked(npub: own, address: "[::1]:42402", peers: peers, links: links),
+                       "a peer linked over the internet is not confirmed by a BLE session claiming its key")
+        let connecting = Data(#"{"links":[{"link_id":7,"remote_addr":"[::1]:42402","state":"connecting"}]}"#.utf8)
+        XCTAssertFalse(FipsNodeEngine.isLinked(npub: peer, address: "[::1]:42402", peers: peers, links: connecting))
+        XCTAssertFalse(FipsNodeEngine.isLinked(npub: peer, address: "[::1]:42402", peers: Data("{}".utf8), links: links))
+    }
+}

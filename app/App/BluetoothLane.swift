@@ -38,7 +38,7 @@ struct BluetoothView: View {
                 Section {
                     Toggle("Bluetooth nearby", isOn: $model.on)
                 } footer: {
-                    Text("Links this node to FIPS phones in Bluetooth range with no internet: Android phones running Myco or SITS, and iPhones with this switch on. Only the FIPS service is advertised. No name, key or address goes on air.")
+                    Text("Links this node to FIPS phones in Bluetooth range with no internet: Android phones running Myco or SITS, and iPhones with this switch on. The advert shows only that a FIPS node is here. A phone that connects learns this node's mesh npub (never your account key), so nearby devices can recognise it while this is on.")
                 }
                 if model.on {
                     Section("Now") {

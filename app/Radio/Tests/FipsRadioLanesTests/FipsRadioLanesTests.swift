@@ -255,6 +255,8 @@ final class LinkBookTests: XCTestCase {
         let full = PeerSession(channel: ch, direction: .outbound, ourKey: ours, tag: "t")
         XCTAssertFalse(b.add(full))
         XCTAssertEqual(full.state, .closed)
+        XCTAssertEqual(b.linkedNpubs.count, 0, "listed only once the node confirms")
+        a.markConfirmed(); c.markConfirmed()
         XCTAssertEqual(b.linkedNpubs.count, 2)
         a.close("x")
         XCTAssertEqual(b.count, 1)
@@ -366,5 +368,82 @@ final class RadioRelayTests: XCTestCase {
         var buf = [UInt8](repeating: 0, count: 64)
         let n = recv(efd, &buf, 64, 0)
         XCTAssertEqual(String(decoding: buf[0..<max(0, n)], as: UTF8.self), "early")
+    }
+}
+
+// MARK: - Tron review fixes
+
+final class ReviewFixTests: XCTestCase {
+    let ours = [UInt8](repeating: 1, count: 32)
+    let npub = "npub10elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qzvjptg"
+
+    func testLinkedWire() throws {
+        let q = try JSONSerialization.jsonObject(with: NodeBridgeWire.linked(npub: npub, port: 42200)) as? [String: Any]
+        XCTAssertEqual(q?["op"] as? String, "linked")
+        XCTAssertNil(q?["lane"])
+        let up = Data(#"{"v":1,"op":"linked","npub":"\#(npub)","port":42200,"up":true}"#.utf8)
+        XCTAssertEqual(NodeBridgeWire.parseLinked(up, npub: npub, port: 42200), true)
+        XCTAssertNil(NodeBridgeWire.parseLinked(up, npub: npub, port: 42201), "another relay's answer")
+        XCTAssertEqual(NodeBridgeWire.parseLinked(Data(#"{"v":1,"op":"linked","npub":"\#(npub)","port":42200,"up":false}"#.utf8), npub: npub, port: 42200), false)
+    }
+
+    /// M2: a newcomer claiming the key of a CONFIRMED session never evicts it.
+    func testConfirmedSessionIsNeverEvicted() {
+        for k in [[UInt8](repeating: 2, count: 32), [UInt8](repeating: 9, count: 32), [UInt8](repeating: 200, count: 32)] {
+            let b = LinkBook(ourKey: ours) { _, _, done in done(FakeLink()) }
+            let ch1 = FakeChannel()
+            let real = PeerSession(channel: ch1, direction: .inbound, ourKey: ours, tag: "real")
+            b.add(real); ch1.peerSends(BLEWire.exchangeMessage(pubkey: k)!)
+            real.markConfirmed()
+            XCTAssertTrue(real.confirmed)
+            let ch2 = FakeChannel()
+            let fake = PeerSession(channel: ch2, direction: .outbound, ourKey: ours, tag: "fake")
+            b.add(fake); ch2.peerSends(BLEWire.exchangeMessage(pubkey: k)!)
+            XCTAssertEqual(real.state, .linked, "confirmed link kept")
+            XCTAssertEqual(fake.state, .closed)
+            XCTAssertEqual(b.linkedNpubs, [Npub.encode(k)!])
+        }
+    }
+
+    func testUnconfirmedIsNotListedAndConfirmNeedsALink() {
+        let b = LinkBook(ourKey: ours) { _, _, done in done(nil) }
+        let ch = FakeChannel()
+        let s = PeerSession(channel: ch, direction: .outbound, ourKey: ours, tag: "t")
+        var ended: String?
+        b.add(s) { ended = $0 }
+        ch.peerSends(BLEWire.exchangeMessage(pubkey: [UInt8](repeating: 3, count: 32))!)
+        s.markConfirmed()
+        XCTAssertFalse(s.confirmed, "a closed (never linked) session can't be confirmed")
+        XCTAssertEqual(ended, "node did not dial", "the end hook fires for every close")
+        XCTAssertTrue(b.linkedNpubs.isEmpty)
+    }
+
+    func testEndHookFiresWhenFull() {
+        let b = LinkBook(ourKey: ours, maxLinks: 0) { _, _, done in done(FakeLink()) }
+        var ended: String?
+        XCTAssertFalse(b.add(PeerSession(channel: FakeChannel(), direction: .outbound, ourKey: ours, tag: "t")) { ended = $0 })
+        XCTAssertEqual(ended, "lane full")
+    }
+
+    /// S3: only the hello port reaches the radio side; another app on [::1] is dropped.
+    func testRelayIgnoresOtherLocalSenders() throws {
+        let t = RadioRelayTests()
+        let (engine, eport) = t.engineSocket()
+        let (other, _) = t.engineSocket()
+        defer { close(engine); close(other) }
+        let relay = try XCTUnwrap(RadioRelay(enginePort: eport))
+        defer { relay.close() }
+        var got: [String] = []
+        let e = expectation(description: "engine datagram")
+        relay.onFromEngine = { d in got.append(String(decoding: d, as: UTF8.self)); if got.contains("engine") { e.fulfill() } }
+        func send(_ fd: Int32, _ s: String) {
+            var to = Loopback.v6(port: relay.port)
+            let m = Array(s.utf8)
+            _ = withUnsafePointer(to: &to) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sendto(fd, m, m.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in6>.size)) } }
+        }
+        send(other, "intruder")
+        send(engine, "engine")
+        wait(for: [e], timeout: 2)
+        XCTAssertEqual(got, ["engine"])
     }
 }

@@ -8,6 +8,10 @@ import Foundation
 ///   inbound session for the same key), upstream's rule picks: the OUTBOUND
 ///   link of the side with the smaller node address survives. Same
 ///   direction twice: the older one stays.
+/// - A claimed key is only a claim until the node confirms the peer over
+///   that session (`PeerSession.confirmed`). A confirmed session is never
+///   evicted by a newcomer claiming the same key (Tron M2); the lane closes
+///   sessions the node never confirms.
 /// - A kept session is linked to the node with `link(key)`, which makes the
 ///   relay and asks the node to dial; nil closes the session.
 public final class LinkBook: @unchecked Sendable {
@@ -20,6 +24,9 @@ public final class LinkBook: @unchecked Sendable {
     private var sessions: [ObjectIdentifier: PeerSession] = [:]
     /// Sessions whose peer key is known and that were kept, by key.
     private var byKey: [[UInt8]: PeerSession] = [:]
+    /// The owner's per-session end hook, set before `start()` so no close
+    /// can slip past it (Tron S1).
+    private var ended: [ObjectIdentifier: (String) -> Void] = [:]
     public var onChange: (() -> Void)?
     public var log: ((String) -> Void)?
 
@@ -34,7 +41,7 @@ public final class LinkBook: @unchecked Sendable {
     public var hasRoom: Bool { count < maxLinks }
     public var linkedNpubs: [String] {
         lock.lock(); defer { lock.unlock() }
-        return byKey.values.filter { $0.state == .linked }.compactMap(\.peerNpub).sorted()
+        return byKey.values.filter { $0.confirmed }.compactMap(\.peerNpub).sorted()
     }
 
     /// Whether a link to this key is already kept.
@@ -43,10 +50,11 @@ public final class LinkBook: @unchecked Sendable {
     /// Takes a new session (not started). False (and the session is closed)
     /// when the book is full.
     @discardableResult
-    public func add(_ s: PeerSession) -> Bool {
+    public func add(_ s: PeerSession, onEnded: ((String) -> Void)? = nil) -> Bool {
         lock.lock()
-        guard sessions.count < maxLinks else { lock.unlock(); s.close("lane full"); return false }
+        guard sessions.count < maxLinks else { lock.unlock(); s.close("lane full"); onEnded?("lane full"); return false }
         sessions[ObjectIdentifier(s)] = s
+        if let onEnded { ended[ObjectIdentifier(s)] = onEnded }
         lock.unlock()
         s.onIdentified = { [weak self] s, key in self?.identified(s, key) }
         s.onClosed = { [weak self] s, why in self?.closed(s, why) }
@@ -64,7 +72,7 @@ public final class LinkBook: @unchecked Sendable {
 
     /// Which of two sessions to the same key survives (upstream rule).
     static func keepNew(existing: PeerSession, new: PeerSession, ours: [UInt8], theirs: [UInt8]) -> Bool {
-        guard existing.direction != new.direction else { return false }
+        guard !existing.confirmed, existing.direction != new.direction else { return false }
         let outboundWins = BLEWire.keepOutbound(ours: ours, theirs: theirs)
         return (new.direction == .outbound) == outboundWins
     }
@@ -100,8 +108,10 @@ public final class LinkBook: @unchecked Sendable {
     private func closed(_ s: PeerSession, _ why: String) {
         lock.lock()
         sessions[ObjectIdentifier(s)] = nil
+        let hook = ended.removeValue(forKey: ObjectIdentifier(s))
         if let k = s.peerKey, byKey[k] === s { byKey[k] = nil }
         lock.unlock()
+        hook?(why)
         log?("closed \(s.peerNpub.map { Self.short($0) } ?? s.tag) (\(why))")
         onChange?()
     }

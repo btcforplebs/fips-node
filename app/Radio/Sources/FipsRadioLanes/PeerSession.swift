@@ -60,6 +60,12 @@ public final class PeerSession: @unchecked Sendable {
 
     public var state: State { lock.lock(); defer { lock.unlock() }; return state_ }
 
+    /// The node confirmed it: `npub` is an authenticated peer over this
+    /// session's relay. Only then is the claimed key believed (Tron M2).
+    public var confirmed: Bool { lock.lock(); defer { lock.unlock() }; return confirmed_ }
+    private var confirmed_ = false
+    public func markConfirmed() { lock.lock(); if state_ == .linked { confirmed_ = true }; lock.unlock() }
+
     public init(channel: ByteChannel, direction: Direction, ourKey: [UInt8], tag: String,
                 maxPacket: Int = 1500, timeout: TimeInterval = BLEWire.exchangeTimeout,
                 timerQueue: DispatchQueue = .global(qos: .utility)) {
@@ -159,8 +165,7 @@ public final class PeerSession: @unchecked Sendable {
         lock.unlock()
         t?.cancel()
         l?.close()
-        channel.onBytes = nil
-        channel.onClosed = nil
+        // The channel clears its own callbacks on its stream thread (Tron S1).
         channel.close()
         onClosed?(self, why)
         onClosed = nil

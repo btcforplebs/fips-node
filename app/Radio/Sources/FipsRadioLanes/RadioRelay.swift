@@ -6,12 +6,18 @@ import Darwin
 /// `onFromEngine` (then over the radio), and `toEngine` hands radio packets
 /// to the engine's radio instance. Only [::1] is ever bound or sent to.
 ///
-/// The engine's port comes from `hello` and is re-learned from the source of
-/// every engine datagram, so a node restart on a new port heals by itself.
-/// That filter only drops strays; Noise is the check on what crosses.
+/// The engine's port comes from `hello` only (Tron S3): datagrams from any
+/// other [::1] port are dropped, so another app on the phone can't take over
+/// the radio-to-node direction. A node restart on a new port means a new
+/// hello (`setEnginePort`). Noise is still the check on what crosses.
 public final class RadioRelay: @unchecked Sendable {
     public let port: UInt16
-    public var onFromEngine: ((Data) -> Void)?
+    /// Set from any thread; read on the relay queue under the lock (Tron S1).
+    public var onFromEngine: ((Data) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return _onFromEngine }
+        set { lock.lock(); _onFromEngine = newValue; lock.unlock() }
+    }
+    private var _onFromEngine: ((Data) -> Void)?
 
     private let fd: Int32
     private let queue: DispatchQueue
@@ -58,35 +64,37 @@ public final class RadioRelay: @unchecked Sendable {
     }
 
     public func toEngine(_ packet: Data) {
-        lock.lock()
-        guard !closed else { lock.unlock(); return }
+        lock.lock(); defer { lock.unlock() }
+        guard !closed else { return }
         guard let ep = enginePort else {
             if held.count < Self.maxHeld { held.append(packet) }
-            lock.unlock(); return
+            return
         }
         toEngineCount += 1
-        lock.unlock()
-        sendTo(ep, packet)
+        sendLocked(ep, packet)
     }
 
     public func setEnginePort(_ p: UInt16) {
-        lock.lock()
+        lock.lock(); defer { lock.unlock() }
         enginePort = p
         let h = held; held = []
-        lock.unlock()
-        h.forEach { sendTo(p, $0) }
+        guard !closed else { return }
+        h.forEach { sendLocked(p, $0) }
     }
 
     public func close() {
         lock.lock()
         guard !closed else { lock.unlock(); return }
         closed = true
+        _onFromEngine = nil
+        let src = source; source = nil
         lock.unlock()
-        source?.cancel()
-        source = nil
+        src?.cancel()          // the cancel handler closes the fd, after this
     }
 
-    private func sendTo(_ p: UInt16, _ d: Data) {
+    /// Under the lock, so `close` can't close (and the OS reuse) the fd
+    /// while a send is on it (Tron S1).
+    private func sendLocked(_ p: UInt16, _ d: Data) {
         var to = Loopback.v6(port: p)
         _ = d.withUnsafeBytes { b in
             withUnsafePointer(to: &to) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -107,14 +115,11 @@ public final class RadioRelay: @unchecked Sendable {
             guard from.sin6_family == sa_family_t(AF_INET6), Loopback.isV6Loopback(from) else { continue }
             let src = UInt16(bigEndian: from.sin6_port)
             lock.lock()
-            let changed = enginePort != src
-            if changed { enginePort = src }
-            let h = changed ? held : []
-            if changed { held = [] }
+            guard !closed, let ep = enginePort, src == ep else { lock.unlock(); continue }
             fromEngineCount += 1
+            let cb = _onFromEngine
             lock.unlock()
-            h.forEach { sendTo(src, $0) }
-            onFromEngine?(Data(buf[0..<n]))
+            cb?(Data(buf[0..<n]))
         }
     }
 }

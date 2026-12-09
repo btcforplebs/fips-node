@@ -1,6 +1,6 @@
 //! The Bluetooth lane's tunnel half (app/Radio + the tunnel's `radio` UDP
 //! instance), on real nodes: A runs the YAML the iOS tunnel builds (main
-//! IPv4 instance + IPv6-only `radio`, plus an internet IPv4 peer), and dials B
+//! IPv4 instance + non-accepting `radio`, plus an internet IPv4 peer), and dials B
 //! with `connect {transport: "udp/radio", address: "[::1]:<relay>"}` exactly as
 //! the bridge port does. The relay stands in for the BLE hop: it moves whole
 //! datagrams between A's radio socket and B (Android's node).
@@ -66,6 +66,7 @@ transports:
     radio:
       bind_addr: "[::]:0"
       mtu: 1400
+      accept_connections: false
       advertise_on_nostr: false
       public: false
 peers:
@@ -146,6 +147,35 @@ fn radio_instance_carries_a_relayed_link_and_never_the_internet() {
     assert!(reach(&a, &b, &b_rx, b"over-ble", Duration::from_secs(20)), "A's packet never came out of B over the radio relay");
     assert!(reach(&b, &a, &a_rx, b"back", Duration::from_secs(10)), "B's reply never came back over the radio relay");
     assert!(from_a.load(std::sync::atomic::Ordering::Relaxed) > 0 && to_b.load(std::sync::atomic::Ordering::Relaxed) > 0);
+
+    // The bridge's `linked` rule on the real engine: B is a peer whose
+    // active link's remote_addr is the relay, state connected.
+    let b_npub = npub_of(&b_nsec).unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    let peers = loop {   // snapshots publish on the node's tick
+        let p = a.control("show_peers", serde_json::Value::Null, Duration::from_secs(5)).unwrap();
+        if p.to_string().contains(b_npub.as_str()) || Instant::now() > end { break p; }
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    let link_id = peers["peers"].as_array().unwrap().iter()
+        .find(|p| p["npub"] == b_npub.as_str()).expect("B is A's peer")["link_id"].as_u64().expect("link_id");
+    let all_links = a.control("show_links", serde_json::Value::Null, Duration::from_secs(5)).unwrap();
+    assert!(all_links["links"].as_array().unwrap().iter().any(|l|
+        l["link_id"].as_u64() == Some(link_id) && l["remote_addr"] == format!("[::1]:{rp}").as_str() && l["state"] == "connected"),
+        "B's link is not the relay link: {all_links}");
+
+    // Tron M1: the radio socket is dual-stack on Darwin; strangers dialing it
+    // on 127.0.0.1 or [::1] must get no link (accept_connections: false).
+    for (bind, target) in [("127.0.0.1:0", format!("127.0.0.1:{a_radio_port}")), ("[::1]:0", format!("[::1]:{a_radio_port}"))] {
+        let c_nsec = generate_nsec();
+        let (c_sink, _c_rx) = sink();
+        let c_yaml = format!("node:\n  leaf_only: true\n  rendezvous:\n    nostr:\n      enabled: false\ndns:\n  enabled: false\ntransports:\n  udp:\n    bind_addr: \"{bind}\"\npeers:\n  - npub: \"{}\"\n    addresses:\n      - transport: udp\n        addr: \"{target}\"\n    connect_policy: auto_connect\n", a.npub());
+        let c = FipsNode::start(&c_nsec, &c_yaml, c_sink).expect("start stranger");
+        assert!(!reach(&c, &a, &a_rx, b"stranger", Duration::from_secs(8)), "a stranger got a link on A's radio socket via {target}");
+        let ap = a.control("show_peers", serde_json::Value::Null, Duration::from_secs(5)).unwrap();
+        assert!(!ap.to_string().contains(&npub_of(&c_nsec).unwrap()), "stranger {target} became A's peer: {ap}");
+        c.stop();
+    }
 
     // The internet peer (IPv4) was never offered to the radio socket: every
     // datagram the relay saw came from A's radio port to B's npub, and A's

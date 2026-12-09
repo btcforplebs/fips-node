@@ -9,7 +9,7 @@ import Darwin
 ///     app -> {"v":1,"op":"dial","lane":"radio","npub":"<peer npub>","port":<relay port>}
 ///     node <- {"v":1,"op":"dial","npub":"…","rc":0}
 ///
-/// `radio` is the node's IPv6-only UDP instance (`[::]`, mtu 1400); the
+/// `radio` is the node's non-accepting UDP instance (`[::]`, mtu 1400); the
 /// engine never dials an IPv4 peer (the droplet) from it. `lane: radio`
 /// makes the node dial `[::1]:<port>` from that instance (`udp/radio`).
 public enum NodeBridgeWire {
@@ -37,6 +37,18 @@ public enum NodeBridgeWire {
               let n = o["npub"] as? String, let key = Npub.decode(n) else { return nil }
         let r = (o["radio"] as? NSNumber).map { $0.intValue }.flatMap { (1...65535).contains($0) ? UInt16($0) : nil }
         return NodeInfo(npub: n, pubkey: key, radioPort: r)
+    }
+
+    public static func linked(npub: String, port: UInt16) -> Data {
+        json(["v": 1, "op": "linked", "npub": npub, "port": Int(port)])
+    }
+
+    /// `up` of a linked reply for `npub` at `port`, or nil when it isn't one.
+    public static func parseLinked(_ d: Data, npub: String, port: UInt16) -> Bool? {
+        guard let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+              o["op"] as? String == "linked", o["npub"] as? String == npub,
+              (o["port"] as? NSNumber)?.intValue == Int(port) else { return nil }
+        return o["up"] as? Bool
     }
 
     /// rc of a dial reply for `npub`, or nil when it isn't one.
@@ -69,6 +81,14 @@ public final class NodeBridge: @unchecked Sendable {
     /// 0 when the node dialed, a negative code, or nil when nothing answered.
     public func dial(npub: String, relayPort: UInt16, timeout: TimeInterval = 11) -> Int? {
         request(NodeBridgeWire.dial(npub: npub, port: relayPort), timeout: timeout) { NodeBridgeWire.parseDial($0, npub: npub) }
+    }
+
+    /// Whether the node has `npub` as an authenticated peer over the relay
+    /// at `relayPort`; nil when nothing answered (an older tunnel).
+    public func linked(npub: String, relayPort: UInt16, timeout: TimeInterval = 6) -> Bool? {
+        request(NodeBridgeWire.linked(npub: npub, port: relayPort), timeout: timeout) {
+            NodeBridgeWire.parseLinked($0, npub: npub, port: relayPort)
+        }
     }
 
     private func request<T>(_ msg: Data, timeout: TimeInterval, parse: (Data) -> T?) -> T? {
