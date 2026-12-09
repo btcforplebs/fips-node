@@ -36,6 +36,7 @@ FIPS_PKGS=/path/to/detached scripts/build.sh   # build against fixed sibling com
 ditto build/dd/Build/Products/Release/FipsNodeMac.app /Applications/FipsNodeMac.app
 open -a /Applications/FipsNodeMac.app --args -autostart YES   # turn FIPS on at launch
 open -a /Applications/FipsNodeMac.app --args -snapshot /tmp/snap -tabs node,pair   # PNGs, no Screen Recording needed
+open -a /Applications/FipsNodeMac.app --args -snapshot /tmp/snap -tabs menubar     # menu bar icon + panel PNGs (node on)
 ```
 
 Profiles: Mac dev profiles from the portal (bundle ids from the portal,
@@ -49,3 +50,13 @@ link CoreBluetooth. `rust/build_macos.sh` keeps build-time deps unstripped,
 because a stripped proc-macro dylib fails dyld on macOS 27. The tunnel
 extension is sandboxed (macOS requires it); the app is not, so `-snapshot`
 can write anywhere.
+
+## Menu bar
+
+While the node is on, a one-colour mesh mark (template image, the Android
+status icon's drawing) sits in the menu bar. Its panel has the on/off switch,
+the direct peer count (`show_peers`), Show QR for iPhone, Open window and
+Quit. Closing the window while the node is on keeps the app in the menu bar
+(no Dock icon); with the node off, closing the window quits. Quit turns the
+node off first, so FIPS never runs with no icon to show it.
+Tests: `xcodebuild test -scheme FipsNodeMac -only-testing:FipsNodeMacTests`.

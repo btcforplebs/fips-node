@@ -41,6 +41,8 @@ targets:
       # The Mac engine carries the CoreBluetooth BLE transport (unused here:
       # the rules allow UDP only), so the lib needs the framework to link.
       - sdk: CoreBluetooth.framework
+    scheme:
+      testTargets: [FipsNodeMacTests]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.havenapp.fipsnode.mac
@@ -65,3 +67,12 @@ targets:
         PRODUCT_NAME: FipsNodeMacTunnel
         INFOPLIST_FILE: Tunnel/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: FipsNodeMacTunnel
+  FipsNodeMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests, App/MenuBarText.swift, App/FipsMark.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.havenapp.fipsnode.mac.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_IDENTITY: "-"

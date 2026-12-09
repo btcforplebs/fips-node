@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import os
 import FipsNode
 import FipsNodeStatus
@@ -7,15 +8,28 @@ import FipsNodeKeys
 
 @main
 struct FipsNodeMacApp: App {
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var delegate
     @State private var app = MacAppModel()
     var body: some Scene {
-        WindowGroup("FIPS Node (beta)") {
+        // One window: closing it while the node is on leaves the app in the
+        // menu bar (MacAppDelegate); the menu bar panel opens it again.
+        Window("FIPS Node (beta)", id: MacAppModel.mainWindowID) {
             MacRootView(app: app)
                 .frame(minWidth: 560, minHeight: 680)
                 .preferredColorScheme(FipsNodeTheme.colorScheme)
                 .tint(FipsNodeTheme.cyan)
-                .task { await Snapshot.runIfAsked(app: app) }
+                .task {
+                    delegate.isRunning = { [app] in app.running }
+                    await Snapshot.runIfAsked(app: app)
+                }
         }
+        // The menu bar icon shows only while the node is on.
+        MenuBarExtra(isInserted: Binding(get: { app.running }, set: { _ in })) {
+            MenuBarPanel(app: app)
+        } label: {
+            Image(nsImage: FipsMark.image())
+        }
+        .menuBarExtraStyle(.window)
     }
 }
 
@@ -40,6 +54,12 @@ final class MacAppModel {
     /// The mesh key's npub (its own key, never an account key).
     private(set) var npub: String?
     var running = false
+    /// Direct peers from show_peers while on; nil until it first answers.
+    private(set) var peerCount: Int?
+    /// A switch from the menu bar is in progress.
+    private(set) var switching = false
+    var switchProblem: String?
+    static let mainWindowID = "main"
 
     let keyStore = NodeKeyStore(accessGroup: FipsNodeShared.keyAccessGroup)
     static let log = Logger(subsystem: "com.havenapp.fipsnode.mac", category: "app")
@@ -80,7 +100,44 @@ final class MacAppModel {
                let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
                 running = o["running"] as? Bool ?? false
             }
+            if running, let d = try? await source.control("show_peers"), let n = MenuBarText.peerCount(d) {
+                peerCount = n
+            } else if !running {
+                peerCount = nil
+            }
             try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    /// The menu bar switch: same path as the window's switch.
+    func setRunning(_ on: Bool) {
+        guard !switching else { return }
+        switching = true
+        switchProblem = nil
+        Task {
+            do {
+                try await source.setRunning(on)
+                running = on
+                if !on { peerCount = nil }
+            } catch { switchProblem = error.localizedDescription }
+            switching = false
+        }
+    }
+
+    /// Bring the window back (on `tab`, if given) and the app to the front.
+    func show(_ tab: MacTab?, _ openWindow: OpenWindowAction) {
+        if let tab { UserDefaults.standard.set(tab.rawValue, forKey: "fipsNodeMac.tab") }
+        NSApp.setActivationPolicy(.regular)
+        openWindow(id: Self.mainWindowID)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Quit turns the node off first, so FIPS is never left running with no
+    /// menu bar icon to show it.
+    func quit() {
+        Task {
+            if running { try? await source.setRunning(false) }
+            NSApp.terminate(nil)
         }
     }
 

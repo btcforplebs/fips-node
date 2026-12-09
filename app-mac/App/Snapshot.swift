@@ -15,6 +15,7 @@ enum Snapshot {
         let tabs = (args.firstIndex(of: "-tabs").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "node,pair")
             .split(separator: ",").map(String.init)
         for t in tabs {
+            if t == "menubar" { await menuBar(app: app, into: dir); continue }
             UserDefaults.standard.set(t, forKey: "fipsNodeMac.tab")
             try? await Task.sleep(for: .seconds(4))
             guard let view = NSApp.windows.first(where: { $0.isVisible })?.contentView else { continue }
@@ -23,4 +24,38 @@ enum Snapshot {
             try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(t).png"))
         }
     }
+
+    /// `-tabs menubar`: menubar-icon.png is our real status item, drawn from
+    /// its own window (the icon only shows while the node is on).
+    /// menubar.png is the menu bar panel: the same MenuBarPanel view, hosted
+    /// in a window of its own, because a status item can't be clicked from
+    /// inside the app without real mouse input.
+    private static func menuBar(app: MacAppModel, into dir: URL) async {
+        try? await Task.sleep(for: .seconds(4))
+        func buttons(_ v: NSView) -> [NSButton] { (v as? NSButton).map { [$0] } ?? v.subviews.flatMap(buttons) }
+        let statusWindows = NSApp.windows.filter { String(describing: type(of: $0)).contains("StatusBar") }
+        if let button = statusWindows.compactMap(\.contentView).flatMap(buttons).first {
+            draw(button, to: dir.appendingPathComponent("menubar-icon.png"))
+        } else {
+            log("menubar: no status item (is the node on?)")
+        }
+        let host = NSHostingView(rootView: MenuBarPanel(app: app))
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let w = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        w.contentView = host
+        w.setFrameOrigin(NSPoint(x: 40, y: 40))
+        w.orderFront(nil)
+        try? await Task.sleep(for: .seconds(1))
+        draw(host, to: dir.appendingPathComponent("menubar.png"))
+        w.orderOut(nil)
+        log("menubar: drew panel \(Int(host.bounds.width))x\(Int(host.bounds.height)), status items \(statusWindows.count)")
+    }
+
+    private static func draw(_ view: NSView, to url: URL) {
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    private static func log(_ s: String) { MacAppModel.log.notice("snapshot \(s, privacy: .public)") }
 }
