@@ -53,8 +53,8 @@ can write anywhere.
 
 ## Menu bar
 
-While the node is on, a one-colour mesh mark (template image, the Android
-status icon's drawing) sits in the menu bar. Its panel has the on/off switch,
+While the node is on, the FIPS logo as a one-colour template (the logo's
+outline, filled; the Android status icon is the same outline) sits in the menu bar. Its panel has the on/off switch,
 the direct peer count (`show_peers`), Show QR for iPhone, Open window and
 Quit. Closing the window while the node is on keeps the app in the menu bar
 (no Dock icon); with the node off, closing the window quits. Quit turns the

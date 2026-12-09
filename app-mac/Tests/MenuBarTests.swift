@@ -16,8 +16,8 @@ final class MenuBarTests: XCTestCase {
         XCTAssertEqual(MenuBarText.peers(3), "3 peers")
     }
 
-    /// The menu bar icon is a one-colour template, 18 pt, and draws the mark
-    /// (ink at the top node, none in the empty corner).
+    /// The menu bar icon is a one-colour template, 18 pt, in the logo's shape:
+    /// ink on the raised tip and in the body, none beside the tip or in a corner.
     func testMarkIsAMonochromeTemplate() throws {
         let img = FipsMark.image()
         XCTAssertTrue(img.isTemplate)
@@ -29,8 +29,10 @@ final class MenuBarTests: XCTestCase {
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
         img.draw(in: NSRect(x: 0, y: 0, width: 24, height: 24))
         NSGraphicsContext.restoreGraphicsState()
-        // Bitmap rows run top-down; the top node sits at (12, 4) in the 24-unit viewport.
-        XCTAssertGreaterThan(rep.colorAt(x: 12, y: 4)?.alphaComponent ?? 0, 0.5, "top node is drawn")
+        // Bitmap rows run top-down, one pixel per unit of the 24-unit outline.
+        XCTAssertGreaterThan(rep.colorAt(x: 12, y: 3)?.alphaComponent ?? 0, 0.5, "the raised tip is drawn")
+        XCTAssertGreaterThan(rep.colorAt(x: 12, y: 13)?.alphaComponent ?? 0, 0.5, "the body is drawn")
+        XCTAssertEqual(rep.colorAt(x: 8, y: 3)?.alphaComponent ?? 1, 0, accuracy: 0.01, "nothing beside the tip")
         XCTAssertEqual(rep.colorAt(x: 1, y: 22)?.alphaComponent ?? 1, 0, accuracy: 0.01, "corner is empty")
         var colours = Set<String>()
         for x in 0..<24 { for y in 0..<24 {
