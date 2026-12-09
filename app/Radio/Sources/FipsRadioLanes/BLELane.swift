@@ -44,6 +44,8 @@ public final class BLELane: NSObject, @unchecked Sendable {
     private var node: NodeBridgeWire.NodeInfo?
     private var running = false
     private var helloTimer: DispatchSourceTimer?
+    /// Hellos in a row that got no answer at all (2 s timeout each).
+    private var missedHellos = 0
     private var rescanTimer: DispatchSourceTimer?
 
     /// Peripherals we're connecting to or linked with, by identifier.
@@ -129,8 +131,12 @@ public final class BLELane: NSObject, @unchecked Sendable {
             let info = bridge.hello()
             queue.async { [self] in
                 guard running else { return }
+                missedHellos = info == nil ? missedHellos + 1 : 0
                 if let info, info.radioPort != nil {
                     nodeReady(info)
+                } else if status.nodeReady, !Self.nodeGone(info, missed: missedHellos) {
+                    // One slow or lost hello on a node that was up: keep the
+                    // links, ask again in 5 s (Tron M1).
                 } else {
                     if status.nodeReady, book != nil { book?.closeAll("node went away"); book = nil; refreshLinks() }
                     node = nil
@@ -149,6 +155,18 @@ public final class BLELane: NSObject, @unchecked Sendable {
     }
 
     static let helloEvery: TimeInterval = 5
+    /// Unanswered hellos in a row before a node that was up counts as gone:
+    /// about 15 s. Fewer, and one busy moment in the tunnel would tear down
+    /// every confirmed link.
+    static let goneAfterMisses = 3
+
+    /// Whether the node behind the bridge should count as gone. An answer
+    /// without a radio port is definite (the node needs a restart); silence
+    /// counts only after `goneAfterMisses` hellos in a row.
+    static func nodeGone(_ info: NodeBridgeWire.NodeInfo?, missed: Int) -> Bool {
+        if let info { return info.radioPort == nil }
+        return missed >= goneAfterMisses
+    }
 
     /// Whether the node behind the bridge is no longer the one the relays
     /// were made for: a new key, or the same key on a new radio port (a
@@ -190,7 +208,9 @@ public final class BLELane: NSObject, @unchecked Sendable {
             // moved it since the last hello. A mismatch is left to askNode,
             // which closes every session made for the old node.
             let known = queue.sync { node }
-            let info = bridge.hello()
+            // No answer is not a change: fall back to what we knew, and let
+            // askNode catch a real move within 5 s (Tron S1).
+            let info = bridge.hello() ?? known
             if let info, Self.nodeChanged(from: known, to: info) {
                 queue.async { self.note("node changed, redial later") }
                 done(nil); return
@@ -199,6 +219,8 @@ public final class BLELane: NSObject, @unchecked Sendable {
                 queue.async { self.note("no relay for \(npub.prefix(14))…") }
                 done(nil); return
             }
+            // askNode may have closed the session while we asked.
+            guard s.state == .identified else { relay.close(); done(nil); return }
             let rc = bridge.dial(npub: npub, relayPort: relay.port)
             guard rc == 0 else {
                 queue.async { self.note("node dial \(npub.prefix(14))… rc \(rc.map(String.init) ?? "none")") }

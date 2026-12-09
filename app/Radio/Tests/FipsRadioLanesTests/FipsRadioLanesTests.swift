@@ -466,4 +466,19 @@ final class NodeRestartTests: XCTestCase {
     func testNewKeyIsARestart() {
         XCTAssertTrue(BLELane.nodeChanged(from: info(1, 5000), to: info(2, 5000)))
     }
+    /// Tron M1: hello now runs for the lane's lifetime, so one lost
+    /// datagram must not count as the node going away.
+    func testOneOrTwoMissedHellosAreNotGone() {
+        XCTAssertFalse(BLELane.nodeGone(nil, missed: 1))
+        XCTAssertFalse(BLELane.nodeGone(nil, missed: 2))
+    }
+    func testThreeMissedHellosAreGone() {
+        XCTAssertTrue(BLELane.nodeGone(nil, missed: 3))
+    }
+    func testNoRadioPortIsGoneAtOnce() {
+        XCTAssertTrue(BLELane.nodeGone(info(1, nil), missed: 0))
+    }
+    func testAnswerWithPortIsNotGone() {
+        XCTAssertFalse(BLELane.nodeGone(info(1, 5000), missed: 0))
+    }
 }
