@@ -1,16 +1,16 @@
-//! The engine pin: upstream jmcorgan/fips at engine/UPSTREAM plus exactly
-//! engine/patches, one copy of it, and the README naming the same commit.
+//! The engine pin: btcforplebs/fips `combined` at engine/PIN, checked out
+//! clean, one copy of it, and the README naming the same commit.
 
 use std::path::Path;
 use std::process::Command;
 
 const LOCK: &str = include_str!("../Cargo.lock");
-const UPSTREAM: &str = include_str!("../engine/UPSTREAM");
+const PIN: &str = include_str!("../engine/PIN");
 const README: &str = include_str!("../README.md");
 
-fn upstream() -> &'static str {
-    let sha = UPSTREAM.trim();
-    assert!(sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()), "engine/UPSTREAM: {sha:?}");
+fn pin() -> &'static str {
+    let sha = PIN.trim();
+    assert!(sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()), "engine/PIN: {sha:?}");
     sha
 }
 
@@ -27,23 +27,20 @@ fn one_fips_in_the_lock() {
     assert_eq!(n, 1);
 }
 
-/// engine/src is what fetch.sh makes: the upstream commit, then one commit
-/// per patch, nothing else (a stale or hand-edited engine fails here).
+/// engine/src is what fetch.sh makes: exactly the pinned commit, with no
+/// local edits (a stale or hand-edited engine fails here).
 #[test]
-fn engine_is_upstream_plus_the_patches() {
-    let sha = upstream();
-    let patches = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("engine/patches"))
-        .unwrap()
-        .filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "patch"))
-        .count();
-    assert_eq!(git(&["rev-list", "--count", &format!("{sha}..HEAD")]), patches.to_string());
-    assert_eq!(git(&["rev-list", "--count", &format!("HEAD..{sha}")]), "0", "HEAD is not on top of engine/UPSTREAM");
+fn engine_is_the_pinned_commit() {
+    assert_eq!(git(&["rev-parse", "HEAD"]), pin(), "engine/src is not engine/PIN; run engine/fetch.sh");
     assert_eq!(git(&["status", "--porcelain", "--untracked-files=no"]), "", "engine/src has local edits");
 }
 
 #[test]
-fn readme_names_the_same_upstream_commit() {
-    assert!(README.contains(upstream()), "README.md does not name engine/UPSTREAM {}", upstream());
+fn readme_names_the_same_pin() {
+    // The README also names the upstream master commit, so match the sentence
+    // that names the pin, not the bare sha.
+    let line = format!("`combined` at\n`{}`", pin());
+    assert!(README.contains(&line), "README.md does not name engine/PIN {} as the combined commit", pin());
 }
 
 #[test]

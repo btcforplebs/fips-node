@@ -17,10 +17,10 @@ name = "fipsnode"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-# Upstream jmcorgan/fips master at the commit in engine/UPSTREAM, plus the
-# two patches in engine/patches (an iOS build of the app-owned TUN, and an
-# in-process control handle). engine/fetch.sh puts it in engine/src; run it
-# before the first build, and with --bump to follow upstream master.
+# Our fork's `combined` branch (btcforplebs/fips: upstream jmcorgan/fips
+# master with our upstream PR branches merged in) at the commit in engine/PIN.
+# engine/fetch.sh puts it in engine/src; run it before the first build, and
+# with --bump after combined is rebuilt on a newer upstream master.
 fips = { package = "fips-mesh", path = "engine/src/crates/fips" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 anyhow = "1"

@@ -1,38 +1,40 @@
 #!/bin/bash
-# Puts the FIPS engine fipsnode builds against in engine/src: upstream
-# jmcorgan/fips at the commit in engine/UPSTREAM, plus engine/patches/*.patch
-# (the only changes we carry). Cargo.toml points at engine/src by path.
+# Puts the FIPS engine fipsnode builds against in engine/src: our fork's
+# `combined` branch (btcforplebs/fips) at the commit in engine/PIN. `combined`
+# is upstream jmcorgan/fips master with our upstream PR branches merged in;
+# it is the only place our engine changes live. Cargo.toml points at
+# engine/src by path.
 #
-#   engine/fetch.sh           # check out engine/UPSTREAM, apply the patches
-#   engine/fetch.sh --bump    # move engine/UPSTREAM to upstream master HEAD first
+#   engine/fetch.sh           # check out engine/PIN
+#   engine/fetch.sh --bump    # move engine/PIN to the fork's combined HEAD first
 #
-# Daily tracking: run --bump, then `cargo test` and ./build_ios.sh; commit
-# engine/UPSTREAM (and any refreshed patch) only if all of it passes. A patch
-# that no longer applies stops the script: refresh it by hand, or drop it if
-# upstream took the change.
+# Daily tracking: rebase the PR branches on upstream master and rebuild
+# `combined` on the fork (rust/README.md says how), then run --bump,
+# `cargo test` and ./build_ios.sh; commit engine/PIN, and the README line
+# naming it, only if all of it passes.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-URL="https://github.com/jmcorgan/fips.git"
+URL="https://github.com/btcforplebs/fips.git"
+BRANCH="combined"
 SRC="$HERE/src"
 
 if [ ! -d "$SRC/.git" ]; then
     git clone --quiet --no-checkout "$URL" "$SRC"
 fi
-git -C "$SRC" fetch --quiet origin master
+# An engine/src made by the old upstream-plus-patches script points at
+# jmcorgan/fips; repoint it rather than make everyone re-clone.
+git -C "$SRC" remote set-url origin "$URL"
+git -C "$SRC" fetch --quiet origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
 
 if [ "${1:-}" = "--bump" ]; then
-    git -C "$SRC" rev-parse origin/master > "$HERE/UPSTREAM"
-    echo "engine/UPSTREAM -> $(cat "$HERE/UPSTREAM")"
+    git -C "$SRC" rev-parse "origin/$BRANCH" > "$HERE/PIN"
+    echo "engine/PIN -> $(cat "$HERE/PIN")"
 fi
-SHA="$(tr -d '[:space:]' < "$HERE/UPSTREAM")"
+SHA="$(tr -d '[:space:]' < "$HERE/PIN")"
 git -C "$SRC" cat-file -e "${SHA}^{commit}" 2>/dev/null || git -C "$SRC" fetch --quiet origin "$SHA"
 
 git -C "$SRC" am --abort >/dev/null 2>&1 || true
 git -C "$SRC" checkout --quiet --force --detach "$SHA"
 git -C "$SRC" clean -fdq
-for p in "$HERE"/patches/*.patch; do
-    git -C "$SRC" -c user.name=fipsnode -c user.email=fipsnode@localhost am --quiet --committer-date-is-author-date "$p" \
-        || { echo "error: $(basename "$p") does not apply to $SHA" >&2; git -C "$SRC" am --abort; exit 1; }
-done
-echo "engine/src = upstream $SHA + $(ls "$HERE"/patches/*.patch | wc -l | tr -d ' ') patches ($(git -C "$SRC" rev-parse --short HEAD))"
+echo "engine/src = btcforplebs/fips $BRANCH at $SHA"

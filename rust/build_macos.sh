@@ -5,7 +5,7 @@
 #
 #   ./build_macos.sh
 #
-# Run engine/fetch.sh first (the engine is upstream + engine/patches).
+# Run engine/fetch.sh first (the engine is btcforplebs/fips combined at engine/PIN).
 set -euo pipefail
 
 CRATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

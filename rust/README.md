@@ -58,7 +58,7 @@ func readLoop() {
 ## Build
 
 ```sh
-engine/fetch.sh         # first: the engine into engine/src (upstream + our patches)
+engine/fetch.sh         # first: the engine into engine/src (our fork's combined branch)
 ./build_ios.sh          # device + simulator slices, plus build/ios/FipsNode.xcframework
 ./build_ios.sh device   # aarch64-apple-ios only
 cargo test              # the tests run real nodes over loopback UDP on the Mac
@@ -70,23 +70,35 @@ frameworks or `-l` flags.
 
 The Rust toolchain is pinned in `rust-toolchain.toml` (1.94.1).
 
-## The engine: upstream master plus two patches
+## The engine: upstream master plus our PR branches
 
-The engine is **upstream jmcorgan/fips master at
-`62a10e769c3d324e35303c96748e0209f7d1bafe`** (2026-12-08, 0.6.0-dev), which
-`engine/UPSTREAM` records. The app launches on 0.6.0 and follows upstream
-master daily: `engine/fetch.sh --bump`, then `cargo test` and `./build_ios.sh`.
-Commit the new `engine/UPSTREAM`, and this sha, only when all of them pass.
-`tests/lock.rs` fails if engine/src is not exactly UPSTREAM plus the patches,
-or if this README names a different commit.
+The engine is **btcforplebs/fips `combined` at
+`e52606d308ee88935ecd0225ef89f57469abedc1`**, which `engine/PIN` records.
+`combined` is upstream jmcorgan/fips master
+(`62a10e769c3d324e35303c96748e0209f7d1bafe`, 2026-12-08, 0.6.0-dev) with each of our upstream PR branches
+merged in, so the app builds the exact code we have offered upstream and
+nothing else. `tests/lock.rs` fails if engine/src is not exactly PIN, or if
+this README names a different commit.
 
-We carry two patches (`engine/patches/`). Both are the smallest cut of a
-Nostr Vault patch:
-
-| Patch | What | From NV | Why the node app needs it |
+| Branch on btcforplebs/fips | Upstream PR | What | Why the node app needs it |
 |---|---|---|---|
-| 0001 | `ipv6tun/tun.rs`: iOS takes the app-owned TUN stubs, as Android does | D, TUN half only | Upstream master does not build for `aarch64-apple-ios` without it (4 errors, checked on a1ad22cd4) |
-| 0002 | `Node::enable_embedded_control()`: an in-process control handle | B, the handle only | An extension cannot bind the control socket; `show_*` and `connect` go through this |
+| `master-ios-app-owned-tun-pr` | #221 | iOS as an embedded build target: `ipv6tun/tun.rs` gives iOS Android's app-owned TUN stubs, plus an `ios-check` CI job and an iOS row in the README | Upstream master does not build for `aarch64-apple-ios` without it |
+| `master-embedded-control-pr` | #222 | `Node::enable_embedded_control()`: an in-process control handle | An extension cannot bind the control socket; `show_*` and `connect` go through this |
+| `master-macos-test-imports` | #223 | Gates two Linux-only test imports | `cargo clippy --all-targets -D warnings` fails on any Mac without it |
+
+Each branch sits directly on upstream master; none needs another. The PRs
+are drafts until Logen says otherwise.
+
+To follow upstream master (daily): in a btcforplebs/fips checkout, rebase
+each branch above on the new upstream master and force-push it, then rebuild
+`combined` as upstream master plus `git merge --no-ff` of each branch, force-
+push it, and push a `combined-YYYY-MM-DD` tag on it so the old PIN stays
+fetchable. Then `engine/fetch.sh --bump`, `cargo test` and `./build_ios.sh`;
+commit `engine/PIN` and the new sha here only when all of them pass. When
+upstream merges one of the PRs, drop its branch from `combined`.
+
+Before this, the engine was upstream plus two patch files in
+`engine/patches/` (0001 = the TUN half of #221, 0002 = #222); they are gone.
 
 These Nostr Vault patches (`btcforplebs/fips` nv/master `22897aa7`) are
 **not** carried:
