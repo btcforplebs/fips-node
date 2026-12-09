@@ -48,6 +48,7 @@ final class AppModel {
     @ObservationIgnored private var pushTask: Task<Void, Never>?
 
     init() {
+        AdvancedMode.migrate() // one Advanced switch for settings, status and home
         let start = NodeConfig.loadOrCreate()
         yaml = start
         savedYAML = start

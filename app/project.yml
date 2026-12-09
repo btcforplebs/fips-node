@@ -39,6 +39,8 @@ targets:
       - package: Yams
       - framework: ../rust/build/ios/FipsNode.xcframework
         embed: false
+    scheme:
+      testTargets: [FipsNodeAppTests]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.havenapp.fipsnode
@@ -64,6 +66,20 @@ targets:
       properties:
         com.apple.developer.networking.networkextension: [packet-tunnel-provider]
         keychain-access-groups: ["525WQ48Y72.com.havenapp.fipsnode.shared"]
+  # Logic tests hosted by the app (NodeConfig, ConfigRules):
+  #   xcodebuild test -scheme FipsNode -destination 'platform=iOS Simulator,id=<udid>'
+  FipsNodeAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [AppTests]
+    dependencies:
+      - target: FipsNode
+      - package: FipsNodeSettings
+      - package: Yams
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.havenapp.fipsnode.apptests
+        GENERATE_INFOPLIST_FILE: YES
   FipsNodeTunnel:
     type: app-extension
     platform: iOS

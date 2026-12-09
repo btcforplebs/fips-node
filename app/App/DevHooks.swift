@@ -17,9 +17,10 @@ import FipsNodeSettings
 enum DevHooks {
     static func run(app: AppModel) {
         let d = UserDefaults.standard
-        // `-resetConfig YES`: back to the starter YAML (no peers), for a fresh test pair.
+        // `-resetConfig YES`: back to the v3 starter (no peers, not even the
+        // droplet), for a fresh test pair.
         if d.bool(forKey: "resetConfig") {
-            app.yaml = NodeConfig.starterYAML
+            app.yaml = NodeConfig.starterYAMLv3
             Probe.log("resetConfig ok problem=\(app.configProblem ?? "none")")
             Task { await app.source?.restartIfRunning() }
         }

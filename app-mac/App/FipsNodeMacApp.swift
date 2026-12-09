@@ -64,6 +64,7 @@ final class MacAppModel {
     @ObservationIgnored private var pushTask: Task<Void, Never>?
 
     init() {
+        AdvancedMode.migrate() // one Advanced switch for settings, status and the Key tab
         let start = MacNodeConfig.loadOrCreate()
         yaml = start
         savedYAML = start
@@ -160,7 +161,7 @@ enum MacTab: String { case node, pair, settings, key }
 
 struct MacRootView: View {
     @Bindable var app: MacAppModel
-    @AppStorage("fipsNode.showAdvanced") private var showAdvanced = false
+    @AppStorage(AdvancedMode.key) private var showAdvanced = false // the one switch, shared with Settings and Node
     @AppStorage("fipsNodeMac.tab") private var tab: MacTab = .node
 
     var body: some View {
