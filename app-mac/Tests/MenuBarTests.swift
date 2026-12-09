@@ -16,30 +16,31 @@ final class MenuBarTests: XCTestCase {
         XCTAssertEqual(MenuBarText.peers(3), "3 peers")
     }
 
-    /// The menu bar icon is a one-colour template, 18 pt, in the logo's shape:
-    /// ink on the raised tip and in the body, none beside the tip or in a corner.
-    func testMarkIsAMonochromeTemplate() throws {
-        let img = FipsMark.image()
-        XCTAssertTrue(img.isTemplate)
-        XCTAssertEqual(img.size, NSSize(width: 18, height: 18))
-        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 24, pixelsHigh: 24, bitsPerSample: 8,
-                                                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    /// The menu bar icon is a dot, not a template: #5ab7e0 in the middle when
+    /// on, grey when off, nothing in the corners.
+    func testDotIsBlueOnAndGreyOff() throws {
+        let on = FipsMark.image(on: true), off = FipsMark.image(on: false)
+        XCTAssertFalse(on.isTemplate)
+        XCTAssertFalse(off.isTemplate)
+        XCTAssertEqual(on.size, NSSize(width: 18, height: 18))
+        let c = try XCTUnwrap(pixel(on, x: 9, y: 9)?.usingColorSpace(.sRGB))
+        XCTAssertEqual(c.redComponent * 255, 0x5A, accuracy: 2)
+        XCTAssertEqual(c.greenComponent * 255, 0xB7, accuracy: 2)
+        XCTAssertEqual(c.blueComponent * 255, 0xE0, accuracy: 2)
+        XCTAssertEqual(pixel(on, x: 1, y: 1)?.alphaComponent ?? 1, 0, accuracy: 0.01, "corner is empty")
+        let g = try XCTUnwrap(pixel(off, x: 9, y: 9)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(g.alphaComponent, 0.1, "off draws a dot too")
+        XCTAssertEqual(g.redComponent, g.blueComponent, accuracy: 0.02, "off is grey, not blue")
+    }
+
+    private func pixel(_ img: NSImage, x: Int, y: Int) -> NSColor? {
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 18, pixelsHigh: 18, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        img.draw(in: NSRect(x: 0, y: 0, width: 24, height: 24))
+        img.draw(in: NSRect(x: 0, y: 0, width: 18, height: 18))
         NSGraphicsContext.restoreGraphicsState()
-        // Bitmap rows run top-down, one pixel per unit of the 24-unit outline.
-        XCTAssertGreaterThan(rep.colorAt(x: 12, y: 3)?.alphaComponent ?? 0, 0.5, "the raised tip is drawn")
-        XCTAssertGreaterThan(rep.colorAt(x: 12, y: 13)?.alphaComponent ?? 0, 0.5, "the body is drawn")
-        XCTAssertEqual(rep.colorAt(x: 8, y: 3)?.alphaComponent ?? 1, 0, accuracy: 0.01, "nothing beside the tip")
-        XCTAssertEqual(rep.colorAt(x: 1, y: 22)?.alphaComponent ?? 1, 0, accuracy: 0.01, "corner is empty")
-        var colours = Set<String>()
-        for x in 0..<24 { for y in 0..<24 {
-            if let c = rep.colorAt(x: x, y: y), c.alphaComponent > 0.9 {
-                colours.insert(String(format: "%.2f,%.2f,%.2f", c.redComponent, c.greenComponent, c.blueComponent))
-            }
-        } }
-        XCTAssertEqual(colours, ["0.00,0.00,0.00"], "one colour only")
+        return rep.colorAt(x: x, y: y)
     }
 }

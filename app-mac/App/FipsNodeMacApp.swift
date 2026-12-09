@@ -11,23 +11,20 @@ struct FipsNodeMacApp: App {
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var delegate
     @State private var app = MacAppModel()
     var body: some Scene {
-        // One window: closing it while the node is on leaves the app in the
-        // menu bar (MacAppDelegate); the menu bar panel opens it again.
+        // One window: closing it leaves the app in the menu bar
+        // (MacAppDelegate); the menu bar panel opens it again.
         Window("FIPS Node (beta)", id: MacAppModel.mainWindowID) {
             MacRootView(app: app)
                 .frame(minWidth: 560, minHeight: 680)
                 .preferredColorScheme(FipsNodeTheme.colorScheme)
                 .tint(FipsNodeTheme.cyan)
-                .task {
-                    delegate.isRunning = { [app] in app.running }
-                    await Snapshot.runIfAsked(app: app)
-                }
+                .task { await Snapshot.runIfAsked(app: app) }
         }
-        // The menu bar icon shows only while the node is on.
-        MenuBarExtra(isInserted: Binding(get: { app.running }, set: { _ in })) {
+        // The menu bar icon: a light blue dot while the node is on, grey off.
+        MenuBarExtra {
             MenuBarPanel(app: app)
         } label: {
-            Image(nsImage: FipsMark.image())
+            Image(nsImage: FipsMark.image(on: app.running))
         }
         .menuBarExtraStyle(.window)
     }

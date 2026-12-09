@@ -26,7 +26,7 @@ enum Snapshot {
     }
 
     /// `-tabs menubar`: menubar-icon.png is our real status item, drawn from
-    /// its own window (the icon only shows while the node is on).
+    /// its own window (the dot: blue on, grey off).
     /// menubar.png is the menu bar panel: the same MenuBarPanel view, hosted
     /// in a window of its own, because a status item can't be clicked from
     /// inside the app without real mouse input.
@@ -37,7 +37,7 @@ enum Snapshot {
         if let button = statusWindows.compactMap(\.contentView).flatMap(buttons).first {
             draw(button, to: dir.appendingPathComponent("menubar-icon.png"))
         } else {
-            log("menubar: no status item (is the node on?)")
+            log("menubar: no status item")
         }
         let host = NSHostingView(rootView: MenuBarPanel(app: app))
         host.frame = NSRect(origin: .zero, size: host.fittingSize)

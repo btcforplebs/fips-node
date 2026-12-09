@@ -36,7 +36,7 @@ FIPS_PKGS=/path/to/detached scripts/build.sh   # build against fixed sibling com
 ditto build/dd/Build/Products/Release/FipsNodeMac.app /Applications/FipsNodeMac.app
 open -a /Applications/FipsNodeMac.app --args -autostart YES   # turn FIPS on at launch
 open -a /Applications/FipsNodeMac.app --args -snapshot /tmp/snap -tabs node,pair   # PNGs, no Screen Recording needed
-open -a /Applications/FipsNodeMac.app --args -snapshot /tmp/snap -tabs menubar     # menu bar icon + panel PNGs (node on)
+open -a /Applications/FipsNodeMac.app --args -snapshot /tmp/snap -tabs menubar     # menu bar dot + panel PNGs
 ```
 
 Profiles: Mac dev profiles from the portal (bundle ids from the portal,
@@ -53,10 +53,9 @@ can write anywhere.
 
 ## Menu bar
 
-While the node is on, the FIPS logo as a one-colour template (the logo's
-outline, filled; the Android status icon is the same outline) sits in the menu bar. Its panel has the on/off switch,
-the direct peer count (`show_peers`), Show QR for iPhone, Open window and
-Quit. Closing the window while the node is on keeps the app in the menu bar
-(no Dock icon); with the node off, closing the window quits. Quit turns the
-node off first, so FIPS never runs with no icon to show it.
+A small dot sits in the menu bar: light blue (#5ab7e0) while the node is on,
+grey while it is off. Its panel has the on/off switch, the direct peer count
+(`show_peers`), Show QR for iPhone, Open window and Quit. Closing the window
+keeps the app in the menu bar (no Dock icon). Quit turns the node off first,
+so FIPS never runs with no dot to show it.
 Tests: `xcodebuild test -scheme FipsNodeMac -only-testing:FipsNodeMacTests`.

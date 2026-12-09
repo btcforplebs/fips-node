@@ -2,8 +2,8 @@ import SwiftUI
 import AppKit
 import FipsNodeSettings
 
-/// The menu bar panel, shown while the node is on: the switch, the peer
-/// count, the iPhone QR, the window, Quit.
+/// The menu bar panel: the switch, the peer count, the iPhone QR, the
+/// window, Quit.
 struct MenuBarPanel: View {
     @Bindable var app: MacAppModel
     @Environment(\.openWindow) private var openWindow
@@ -12,8 +12,7 @@ struct MenuBarPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Image(nsImage: FipsMark.image(points: 22)).renderingMode(.template)
-                    .foregroundStyle(FipsNodeTheme.cyan)
+                Circle().fill(app.running ? FipsNodeTheme.cyan : FipsNodeTheme.textMuted).frame(width: 10, height: 10)
                 Text("FIPS Node").font(.headline).foregroundStyle(FipsNodeTheme.textPrimary)
                 Spacer()
                 Toggle("FIPS", isOn: Binding(get: { app.running }, set: { on in app.setRunning(on) }))
@@ -68,24 +67,18 @@ private struct PanelRowLabel: LabelStyle {
     }
 }
 
-/// Keeps the app alive in the menu bar after its window closes while the node
-/// is on: the Dock icon goes away, and comes back with the window.
+/// Keeps the app alive in the menu bar after its window closes: the Dock
+/// icon goes away, and comes back with the window. The dot is always in the
+/// menu bar, on or off, so closing the window never quits.
 @MainActor
 final class MacAppDelegate: NSObject, NSApplicationDelegate {
-    /// Set by the app once its model exists.
-    var isRunning: () -> Bool = { false }
-
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
             guard let w = note.object as? NSWindow, (w.identifier?.rawValue ?? "").hasPrefix(MacAppModel.mainWindowID) else { return }
-            MainActor.assumeIsolated {
-                if self?.isRunning() == true { NSApp.setActivationPolicy(.accessory) }
-            }
+            MainActor.assumeIsolated { NSApp.setActivationPolicy(.accessory) }
         }
     }
 
-    /// Off and no window: nothing left to show, so quit. On: stay in the menu bar.
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        !isRunning()
-    }
+    /// The menu bar dot stays, so the app does too.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }

@@ -1,51 +1,22 @@
 import AppKit
 
-/// The FIPS logo as a one-colour template: the outline of the logo's mesh
-/// (upstream `docs/logos/fips_logo.png`, the app icon), traced once and filled,
-/// on a 24-unit square. The Android status icon (`ic_stat_node.xml`) is the
-/// same outline. As a template image macOS tints it to match the menu bar, so
-/// it is never multicoloured.
+/// The menu bar icon: a small filled dot, light blue (FipsNodeTheme.cyan,
+/// #5ab7e0) while the node is on, the system's secondary grey while it is
+/// off (Logen 6c7c9552). Not a template image, so the blue shows.
 enum FipsMark {
-    /// The outline, clockwise from the top of the logo's raised tip.
-    static let outline: [(CGFloat, CGFloat)] = [
-        (11.12, 1.50), (12.11, 1.50), (12.77, 1.78), (13.11, 2.33), (13.22, 2.66), (13.11, 2.77),
-        (13.05, 3.16), (13.05, 3.82), (13.33, 4.48), (13.88, 5.15), (14.54, 5.37), (15.32, 5.15),
-        (15.59, 5.31), (15.37, 5.87), (15.26, 6.36), (15.26, 6.81), (15.37, 7.14), (15.59, 7.36),
-        (15.87, 7.47), (16.20, 7.47), (16.70, 7.19), (17.36, 6.64), (17.86, 6.36), (18.19, 6.36),
-        (18.80, 6.92), (19.68, 8.02), (20.01, 8.79), (19.79, 9.24), (19.68, 9.79), (19.68, 10.45),
-        (19.90, 11.34), (20.34, 12.44), (20.51, 13.16), (20.40, 13.49), (20.46, 14.04), (20.68, 14.82),
-        (20.40, 15.48), (19.63, 16.03), (19.24, 16.48), (19.24, 16.81), (19.13, 17.14), (18.91, 17.47),
-        (18.74, 18.41), (18.63, 19.96), (18.52, 20.79), (18.41, 20.90), (18.02, 20.95), (17.36, 20.95),
-        (16.70, 21.34), (16.03, 22.11), (15.48, 22.50), (15.04, 22.50), (14.54, 22.39), (13.99, 22.17),
-        (13.49, 22.06), (13.05, 22.06), (12.77, 22.17), (12.66, 22.39), (11.72, 22.50), (9.96, 22.50),
-        (8.96, 22.39), (8.74, 22.17), (8.57, 21.78), (8.46, 21.23), (8.13, 20.68), (7.58, 20.12),
-        (7.03, 19.85), (6.47, 19.85), (5.92, 19.96), (5.37, 20.18), (5.04, 20.23), (4.93, 20.12),
-        (4.98, 19.46), (5.20, 18.24), (5.15, 17.47), (4.82, 17.14), (4.32, 16.81), (3.66, 16.48),
-        (3.32, 16.14), (3.32, 15.81), (3.66, 15.21), (4.32, 14.32), (4.65, 13.60), (4.65, 13.05),
-        (4.48, 12.33), (4.15, 11.45), (4.04, 10.89), (4.15, 10.67), (4.48, 10.51), (5.04, 10.40),
-        (5.42, 10.23), (5.64, 10.01), (5.76, 9.73), (5.76, 9.40), (5.64, 9.13), (5.42, 8.91),
-        (5.31, 8.68), (5.31, 8.46), (5.70, 8.41), (6.47, 8.52), (7.03, 8.41), (7.36, 8.08),
-        (7.69, 7.47), (8.02, 6.58), (8.30, 6.03), (8.52, 5.81), (8.79, 5.81), (9.13, 6.03),
-        (9.46, 6.14), (9.79, 6.14), (10.12, 5.98), (10.45, 5.64), (10.62, 5.20), (10.62, 4.65),
-        (10.67, 4.32), (10.78, 4.21), (10.84, 3.54), (10.84, 2.33), (10.78, 1.67), (10.67, 1.56),
-    ]
+    /// FipsNodeTheme.cyan as an NSColor (#5ab7e0).
+    static let onColor = NSColor(srgbRed: 0x5A / 255.0, green: 0xB7 / 255.0, blue: 0xE0 / 255.0, alpha: 1)
 
-    /// A template image `points` tall, for the menu bar (18 pt there).
-    static func image(points: CGFloat = 18) -> NSImage {
-        let img = NSImage(size: NSSize(width: points, height: points), flipped: true) { rect in
-            let s = rect.width / 24
-            let path = NSBezierPath()
-            for (i, (x, y)) in outline.enumerated() {
-                let p = NSPoint(x: x * s, y: y * s)
-                if i == 0 { path.move(to: p) } else { path.line(to: p) }
-            }
-            path.close()
-            NSColor.black.setFill()
-            path.fill()
+    /// An image `points` square with a dot `dot` points across in its middle.
+    static func image(on: Bool, points: CGFloat = 18, dot: CGFloat = 9) -> NSImage {
+        let img = NSImage(size: NSSize(width: points, height: points), flipped: false) { rect in
+            // Drawn at draw time, so the grey follows the menu bar's appearance.
+            (on ? onColor : NSColor.secondaryLabelColor).setFill()
+            NSBezierPath(ovalIn: NSRect(x: rect.midX - dot / 2, y: rect.midY - dot / 2, width: dot, height: dot)).fill()
             return true
         }
-        img.isTemplate = true
-        img.accessibilityDescription = "FIPS Node"
+        img.isTemplate = false
+        img.accessibilityDescription = on ? "FIPS Node: on" : "FIPS Node: off"
         return img
     }
 }
