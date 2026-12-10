@@ -74,7 +74,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return fail(completionHandler, "Can't read the node key: \(error.localizedDescription)")
         }
         let conf = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration ?? [:]
-        let yaml = conf[FipsNodeShared.yamlKey] as? String ?? ""
+        // Plus who may open flows to this Mac (none unless the app said);
+        // never written back to the user's config.
+        let yaml = MacTunnelConfig.startYAML(conf)
         let ctx = Unmanaged.passUnretained(self).toOpaque()
 
         // FipsNodeStart blocks until the node is up (up to ~30 s).

@@ -103,7 +103,7 @@ final class TunnelSource: StatusSource {
         let proto = (m.protocolConfiguration as? NETunnelProviderProtocol) ?? NETunnelProviderProtocol()
         proto.providerBundleIdentifier = FipsNodeShared.tunnelBundle
         proto.serverAddress = "FIPS mesh"
-        proto.providerConfiguration = [FipsNodeShared.yamlKey: yaml()]
+        proto.providerConfiguration = MacTunnelConfig.provider(yaml: yaml())
         m.protocolConfiguration = proto
         m.localizedDescription = "FIPS Node (beta) for Mac"
     }

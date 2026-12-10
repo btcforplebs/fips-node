@@ -9,6 +9,9 @@ enum FipsNodeShared {
     static let keyAccessGroup = "525WQ48Y72.com.havenapp.fipsnode.mac.shared"
     /// providerConfiguration key holding the node YAML.
     static let yamlKey = "yaml"
+    /// providerConfiguration key holding the npubs that may open flows to
+    /// this Mac ([String], `InboundPeers`, same as app/). Absent: nobody may.
+    static let inboundKey = "inbound"
 }
 
 /// One app -> tunnel request over sendProviderMessage (same as app/).

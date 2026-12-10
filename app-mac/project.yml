@@ -29,7 +29,9 @@ targets:
   FipsNodeMac:
     type: application
     platform: macOS
-    sources: [App, Shared]
+    # InboundPeers (+ the PublicBootstrap list it reads) and InboundYAML are
+    # the iOS app's, shared so both apps trust the same peers.
+    sources: [App, Shared, ../app/App/InboundPeers.swift, ../app/App/PublicBootstrap.swift, ../app/Shared/InboundYAML.swift]
     dependencies:
       - target: FipsNodeMacTunnel
       - package: FipsNodeStatus
@@ -53,9 +55,10 @@ targets:
   FipsNodeMacTunnel:
     type: app-extension
     platform: macOS
-    sources: [Tunnel, Shared]
+    sources: [Tunnel, Shared, ../app/Shared/InboundYAML.swift]
     dependencies:
       - package: FipsNodeKeys
+      - package: Yams
       - framework: ../rust/build/macos/FipsNode.xcframework
         embed: false
       # The Mac engine carries the CoreBluetooth BLE transport (unused here:
@@ -70,7 +73,11 @@ targets:
   FipsNodeMacTests:
     type: bundle.unit-test
     platform: macOS
-    sources: [Tests, App/MenuBarText.swift, App/FipsMark.swift]
+    sources: [Tests, App/MenuBarText.swift, App/FipsMark.swift, App/MacTunnelProvider.swift, Shared,
+              ../app/App/InboundPeers.swift, ../app/App/PublicBootstrap.swift, ../app/Shared/InboundYAML.swift]
+    dependencies:
+      - package: FipsNodeSettings
+      - package: Yams
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.havenapp.fipsnode.mac.tests
