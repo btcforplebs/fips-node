@@ -100,7 +100,7 @@ fn radio_instance_carries_a_relayed_link_and_never_the_internet() {
     let b_port = b_sock.local_addr().unwrap().port();
     drop(b_sock);
     let (b_sink, b_rx) = sink();
-    let b_yaml = format!("node:\n  leaf_only: true\n  rendezvous:\n    nostr:\n      enabled: false\ndns:\n  enabled: false\ntransports:\n  udp:\n    bind_addr: \"127.0.0.1:{b_port}\"\npeers:\n  - npub: \"{a_npub}\"\n    addresses:\n      - transport: udp\n        addr: \"127.0.0.1:1\"\n", a_npub = npub_of(&a_nsec).unwrap());
+    let b_yaml = format!("inbound_from: [\"{a_npub}\"]\nnode:\n  leaf_only: true\n  rendezvous:\n    nostr:\n      enabled: false\ndns:\n  enabled: false\ntransports:\n  udp:\n    bind_addr: \"127.0.0.1:{b_port}\"\npeers:\n  - npub: \"{a_npub}\"\n    addresses:\n      - transport: udp\n        addr: \"127.0.0.1:1\"\n", a_npub = npub_of(&a_nsec).unwrap());
     let b = FipsNode::start(&b_nsec, &b_yaml, b_sink).expect("start b");
     let (a_sink, a_rx) = sink();
     let a = FipsNode::start(&a_nsec, A_YAML, a_sink).expect("A runs the tunnel's injected YAML");

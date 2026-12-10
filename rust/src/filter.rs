@@ -5,9 +5,12 @@
 //! any app on the phone listens on. Of what the node hands the phone:
 //!
 //! - **TCP and UDP** pass when they belong to a flow the phone opened (tracked
-//!   on the way out, by the full 4-tuple), or when they come from a peer in the
-//!   config (`peers:`, the phone's own devices and nodes it chose). Everything
-//!   else, a new flow from a stranger, is dropped.
+//!   on the way out, by the full 4-tuple), or when they come from a peer the
+//!   user added (`inbound_from:` in [`crate::config`], which the app fills
+//!   with its `peers:` minus the public nodes it ships). Everything else, a
+//!   new flow from a stranger or a public node, is dropped. An outbound TCP
+//!   RST opens no flow: it is the phone refusing one, and an allowed peer
+//!   probing closed ports would otherwise fill the table and evict live flows.
 //! - **ICMPv6** echo requests pass (the OS answers pings), echo replies pass
 //!   for a ping the phone sent, and errors (unreachable, packet too big, time
 //!   exceeded, parameter problem) pass when they quote a packet of a tracked
@@ -28,6 +31,9 @@ use std::time::{Duration, Instant};
 const PROTO_TCP: u8 = 6;
 const PROTO_UDP: u8 = 17;
 const PROTO_ICMPV6: u8 = 58;
+/// TCP flags byte (header offset 13) and its RST bit.
+const TCP_FLAGS: usize = 40 + 13;
+const TCP_RST: u8 = 0x04;
 
 const ICMP_ECHO_REQUEST: u8 = 128;
 const ICMP_ECHO_REPLY: u8 = 129;
@@ -156,7 +162,7 @@ fn quoted_flow(packet: &[u8], error_dst: [u8; 16]) -> Option<FlowKey> {
 
 /// See the [module docs](self). One per running node.
 pub struct Firewall {
-    /// Mesh addresses of the configured peers: they may open flows to the phone.
+    /// Mesh addresses of the peers the user added: they may open flows to the phone.
     allowed: RwLock<HashSet<[u8; 16]>>,
     flows: Mutex<HashMap<FlowKey, Instant>>,
     logged: Mutex<HashSet<[u8; 16]>>,
@@ -179,7 +185,7 @@ impl Firewall {
     }
 
     /// The mesh addresses that may open new inbound TCP and UDP flows: the
-    /// configured peers'. Replaces the earlier set.
+    /// peers the user added. Replaces the earlier set.
     pub fn set_allowed_peers(&self, peers: impl IntoIterator<Item = std::net::Ipv6Addr>) {
         *self.allowed.write().unwrap_or_else(|e| e.into_inner()) = peers.into_iter().map(|a| a.octets()).collect();
     }
@@ -218,6 +224,9 @@ impl Firewall {
     }
 
     fn note_outbound_at(&self, packet: &[u8], now: Instant) {
+        if packet.get(6) == Some(&PROTO_TCP) && packet.get(TCP_FLAGS).is_some_and(|f| f & TCP_RST != 0) {
+            return;
+        }
         let key = match parse(packet) {
             Parsed::Ports {
                 proto,
@@ -383,6 +392,29 @@ mod tests {
         assert!(!f.allow_inbound(&tcp(a(OTHER), 40000, a(ME), 8080)), "a stranger");
         f.set_allowed_peers([]);
         assert!(!f.allow_inbound(&tcp(a(PEER), 40000, a(ME), 8080)));
+    }
+
+    fn rst(src: [u8; 16], sport: u16, dst: [u8; 16], dport: u16) -> Vec<u8> {
+        let mut p = tcp(src, sport, dst, dport);
+        p.resize(60, 0); // a full 20-byte TCP header
+        p[TCP_FLAGS] = TCP_RST | 0x10; // RST+ACK, a closed port's answer to a SYN
+        p
+    }
+
+    /// An allowed peer SYNs 4096 closed ports; the phone RSTs each. None of
+    /// those may become a flow, or the table fills and the phone's own idle
+    /// connection is evicted.
+    #[test]
+    fn an_outbound_rst_opens_no_flow_and_cannot_evict_live_ones() {
+        let f = Firewall::new();
+        f.set_allowed_peers([a(PEER).into()]);
+        f.note_outbound(&tcp(a(ME), 40000, a(OTHER), 443));
+        for port in 0..MAX_FLOWS as u16 {
+            assert!(f.allow_inbound(&tcp(a(PEER), 50000, a(ME), port)));
+            f.note_outbound(&rst(a(ME), port, a(PEER), 50000));
+        }
+        assert_eq!(f.flows.lock().unwrap().len(), 1, "only the phone's own flow");
+        assert!(f.allow_inbound(&tcp(a(OTHER), 443, a(ME), 40000)), "its reply still gets in");
     }
 
     #[test]

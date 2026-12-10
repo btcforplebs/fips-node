@@ -66,15 +66,14 @@ fn admit_inbound(firewall: &filter::Firewall, pkt: &mut [u8]) -> bool {
     true
 }
 
-/// The mesh addresses of a config's peers, for [`filter::Firewall`]. A peer
-/// whose npub does not decode is left out (the engine refuses it anyway).
-pub fn peer_addresses(config: &fips::Config) -> Vec<Ipv6Addr> {
-    config
-        .peers
-        .iter()
-        .filter_map(|p| fips::fips_core::identity::PeerIdentity::from_npub(p.npub.trim()).ok())
-        .map(|id| id.address().to_ipv6())
-        .collect()
+/// The mesh addresses that may open flows to the phone, for
+/// [`filter::Firewall`]: the `inbound_from` npubs that are also in the
+/// config's `peers:` (a stale list can't trust a node the user removed). An
+/// npub that does not decode is left out.
+pub fn inbound_addresses(config: &fips::Config, inbound_from: &[String]) -> Vec<Ipv6Addr> {
+    let decode = |n: &str| fips::fips_core::identity::PeerIdentity::from_npub(n.trim()).ok().map(|id| id.address().to_ipv6());
+    let peers: std::collections::HashSet<Ipv6Addr> = config.peers.iter().filter_map(|p| decode(&p.npub)).collect();
+    inbound_from.iter().filter_map(|n| decode(n)).filter(|a| peers.contains(a)).collect()
 }
 
 /// How long the pump waits for a packet before it looks at its stop flag.
@@ -213,9 +212,9 @@ impl FipsNode {
     /// Returns once the node is up, or after at most 30 s with an error.
     pub fn start(nsec: &str, yaml: &str, sink: PacketSink) -> Result<Self> {
         let identity = Identity::from_secret_key(decode_nsec(nsec.trim()).context("not a valid nsec")?);
-        let config = config::parse(yaml)?;
+        let (config, inbound_from) = config::parse_with_inbound(yaml)?;
         let firewall = Arc::new(filter::Firewall::new());
-        firewall.set_allowed_peers(peer_addresses(&config));
+        firewall.set_allowed_peers(inbound_addresses(&config, &inbound_from));
         let node::Spawned { npub, address, mtu, dns: responder, tun, control, netmon, stop, thread } =
             node::spawn(identity, config, "fipsnode")?;
         let (to_mesh, from_mesh) = tun;
@@ -473,17 +472,21 @@ mod tests {
     }
 
     #[test]
-    fn peer_addresses_come_from_the_config() {
-        let a = generate_nsec();
-        let npub = npub_of(&a).unwrap();
-        let cfg = config::parse(&format!(
-            "peers:\n  - npub: \"{npub}\"\n    addresses:\n      - transport: udp\n        addr: \"127.0.0.1:9\"\n"
-        ))
-        .unwrap();
-        assert_eq!(peer_addresses(&cfg), vec![address_of(&a).unwrap()]);
-        let mut bad = cfg.clone();
-        bad.peers[0].npub = "npub1bad".into();
-        assert!(peer_addresses(&bad).is_empty(), "an npub that doesn't decode is left out");
+    fn only_peers_on_the_inbound_list_may_open_flows() {
+        let (a, b) = (generate_nsec(), generate_nsec());
+        let (na, nb) = (npub_of(&a).unwrap(), npub_of(&b).unwrap());
+        let peer = |n: &str| format!("  - npub: \"{n}\"\n    addresses:\n      - transport: udp\n        addr: \"127.0.0.1:9\"\n");
+        let yaml = |inbound: &str| format!("{inbound}peers:\n{}{}", peer(&na), peer(&nb));
+        // Both are peers; only A is on the list (B stands for a public node).
+        let (cfg, list) = config::parse_with_inbound(&yaml(&format!("inbound_from: [\"{na}\"]\n"))).unwrap();
+        assert_eq!(inbound_addresses(&cfg, &list), vec![address_of(&a).unwrap()]);
+        // No list: nobody, though both are in peers:.
+        let (cfg, list) = config::parse_with_inbound(&yaml("")).unwrap();
+        assert!(inbound_addresses(&cfg, &list).is_empty());
+        // On the list but not a peer (removed since): not trusted.
+        let c = generate_nsec();
+        let stale = vec![npub_of(&c).unwrap(), "npub1bad".into()];
+        assert!(inbound_addresses(&cfg, &stale).is_empty());
     }
 
     #[test]

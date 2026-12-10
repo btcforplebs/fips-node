@@ -90,36 +90,69 @@ struct Pair {
     b_rx: Receiver<Vec<u8>>,
 }
 
-/// A dials B. With `b_knows_a`, B lists A as a peer too, so A may open
-/// flows to B's phone (the inbound filter); without, A is a stranger to B.
-fn pair_with(b_knows_a: bool) -> Pair {
+/// How B's config treats A.
+#[derive(Clone, Copy)]
+enum BSide {
+    /// Not in B's peers: at all.
+    Stranger,
+    /// In B's peers: but not on its inbound list: what a public node in the
+    /// starter config is.
+    ListedNotTrusted,
+    /// In peers: and on the inbound list: a peer the user added.
+    Trusted,
+}
+
+/// `inbound_from:` naming `npub` (the tunnel writes this in; config.rs).
+fn trust(npub: &str) -> String {
+    format!("inbound_from: [\"{npub}\"]\n")
+}
+
+/// A dials B, and trusts it. Whether A may open flows to B's phone (the
+/// inbound filter) is `b_side`.
+fn pair_with(b_side: BSide) -> Pair {
     let (a_nsec, b_nsec) = (generate_nsec(), generate_nsec());
     let (a_port, b_port) = (free_udp_port(), free_udp_port());
+    let (a_npub, b_npub) = (npub_of(&a_nsec).unwrap(), npub_of(&b_nsec).unwrap());
     let (b_sink, b_rx) = sink();
-    let b_peers = if b_knows_a { dial(&npub_of(&a_nsec).unwrap(), a_port) } else { "peers: []\n".into() };
+    let b_peers = match b_side {
+        BSide::Stranger => "peers: []\n".into(),
+        BSide::ListedNotTrusted => dial(&a_npub, a_port),
+        BSide::Trusted => trust(&a_npub) + &dial(&a_npub, a_port),
+    };
     let b = FipsNode::start(&b_nsec, &yaml(b_port, &b_peers), b_sink).expect("start b");
     let (a_sink, a_rx) = sink();
-    let a = FipsNode::start(&a_nsec, &yaml(a_port, &dial(&npub_of(&b_nsec).unwrap(), b_port)), a_sink).expect("start a");
-    assert_eq!(a.npub(), npub_of(&a_nsec).unwrap(), "node runs as the key it was given");
+    let a = FipsNode::start(&a_nsec, &yaml(a_port, &(trust(&b_npub) + &dial(&b_npub, b_port))), a_sink).expect("start a");
+    assert_eq!(a.npub(), a_npub, "node runs as the key it was given");
     Pair { a, a_rx, b, b_rx }
 }
 
 fn pair() -> Pair {
-    pair_with(true)
+    pair_with(BSide::Trusted)
 }
 
-/// The inbound filter on real nodes: B never listed A, so A can't open a flow
-/// to B's phone; but once B's phone opens one to A, A's replies get in.
-#[test]
-fn a_stranger_cannot_open_a_flow_but_replies_to_ours_get_in() {
-    let Pair { a, a_rx, b, b_rx } = pair_with(false);
-    // B -> A first: A lists B, so it lands; this also proves the link is up.
+/// The inbound filter on real nodes: A can't open a flow to B's phone, but
+/// once B's phone opens one to A, A's replies get in.
+fn new_flows_from_a_are_dropped_but_replies_get_in(b_side: BSide) {
+    let Pair { a, a_rx, b, b_rx } = pair_with(b_side);
+    // B -> A first: A trusts B, so it lands; this also proves the link is up.
     assert!(reach_ports(&b, 5353, &a, 7000, &a_rx, b"hello", Duration::from_secs(20)), "B's packet never came out of A");
     // A opens its own flow to B: dropped at B, and counted.
-    assert!(!reach_ports(&a, 41000, &b, 22, &b_rx, b"knock", Duration::from_secs(3)), "a stranger's new flow reached B's phone");
+    assert!(!reach_ports(&a, 41000, &b, 22, &b_rx, b"knock", Duration::from_secs(3)), "A's new flow reached B's phone");
     assert!(b.status().filtered_from_mesh > 0, "{:?}", b.status());
     // A answers B's flow (ports swapped): let in.
     assert!(reach_ports(&a, 7000, &b, 5353, &b_rx, b"reply", Duration::from_secs(10)), "the reply to B's flow was dropped");
+}
+
+#[test]
+fn a_stranger_cannot_open_a_flow_but_replies_to_ours_get_in() {
+    new_flows_from_a_are_dropped_but_replies_get_in(BSide::Stranger);
+}
+
+/// Tron 12-10: a public node in peers: (the starter's) is not "a peer you
+/// added" and may not open flows to the phone.
+#[test]
+fn a_listed_peer_off_the_inbound_list_cannot_open_a_flow() {
+    new_flows_from_a_are_dropped_but_replies_get_in(BSide::ListedNotTrusted);
 }
 
 /// MSS: a SYN with MSS 1460 sent by A's phone arrives at B's phone at 1220.

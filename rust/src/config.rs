@@ -16,6 +16,11 @@
 //!   and offchain.pub; Logen has banned the first two. When the YAML names no
 //!   list, [`DEFAULT_RELAYS`] is written in before parsing. A list the user
 //!   does name (even an empty one) is left exactly as written.
+//! - **`inbound_from:` is ours.** A top-level list of npubs that may open
+//!   new flows to the phone ([`crate::filter`]). The tunnel writes it in from
+//!   what the app sends: the user's own peers, never the public nodes the
+//!   starter lists. It is taken out before the engine sees the YAML. Absent
+//!   means nobody: a public node in `peers:` is not trusted by default.
 //! - **No system TUN.** The tunnel owns the TUN; `enable_app_owned_tun`
 //!   makes the engine skip creating one whatever `tun.*` says.
 
@@ -54,9 +59,18 @@ fn fill_default_relays(raw: &mut serde_yaml::Value) -> Result<()> {
     Ok(())
 }
 
+/// The top-level key [`parse_with_inbound`] takes out (see the module docs).
+pub const INBOUND_KEY: &str = "inbound_from";
+
 /// Parse, refuse a key, force the control socket off, and validate. Any
 /// error is meant for the user (the settings screen shows it).
 pub fn parse(yaml: &str) -> Result<Config> {
+    parse_with_inbound(yaml).map(|(c, _)| c)
+}
+
+/// [`parse`], plus the `inbound_from:` npubs (trimmed, as written; empty when
+/// the key is absent).
+pub fn parse_with_inbound(yaml: &str) -> Result<(Config, Vec<String>)> {
     let mut raw: serde_yaml::Value = if yaml.trim().is_empty() {
         serde_yaml::Value::Mapping(Default::default())
     } else {
@@ -77,6 +91,15 @@ pub fn parse(yaml: &str) -> Result<Config> {
     if raw.is_null() {
         raw = serde_yaml::Value::Mapping(Default::default());
     }
+    let inbound = match raw.as_mapping_mut().and_then(|m| m.remove(INBOUND_KEY)) {
+        None | Some(serde_yaml::Value::Null) => Vec::new(),
+        Some(serde_yaml::Value::Sequence(list)) => list
+            .iter()
+            .map(|v| v.as_str().map(|s| s.trim().to_owned()))
+            .collect::<Option<Vec<_>>>()
+            .with_context(|| format!("{INBOUND_KEY} must be a list of npubs"))?,
+        Some(_) => anyhow::bail!("{INBOUND_KEY} must be a list of npubs"),
+    };
     fill_default_relays(&mut raw)?;
     let mut config: Config = serde_yaml::from_value(raw).context("node config")?;
     config.node.control.enabled = false;
@@ -88,7 +111,7 @@ pub fn parse(yaml: &str) -> Result<Config> {
     // Parsing alone accepts entries the node later drops (a malformed peer
     // npub, say); validate so the user hears about them now.
     config.validate().context("node config")?;
-    Ok(config)
+    Ok((config, inbound))
 }
 
 #[cfg(test)]
@@ -100,6 +123,16 @@ mod tests {
         let c = parse("").unwrap();
         assert!(!c.node.control.enabled);
         assert!(Config::default().node.control.enabled, "the default must be on, or this test proves nothing");
+    }
+
+    #[test]
+    fn inbound_from_is_taken_out_and_returned() {
+        let (c, inbound) = parse_with_inbound("inbound_from:\n  - \" npub1x \"\n  - npub1y\nnode:\n  control:\n    enabled: false\n").unwrap();
+        assert_eq!(inbound, vec!["npub1x", "npub1y"]);
+        assert!(!c.node.control.enabled);
+        assert!(parse_with_inbound("node: {}\n").unwrap().1.is_empty(), "absent is nobody");
+        assert!(parse_with_inbound("inbound_from: npub1x\n").is_err(), "a scalar is refused");
+        assert!(parse_with_inbound("inbound_from: [1]\n").is_err(), "a number is refused");
     }
 
     #[test]

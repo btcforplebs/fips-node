@@ -98,8 +98,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         let conf = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration ?? [:]
         // Plus the non-accepting `radio` UDP instance for the app's Bluetooth
-        // lane (app/Radio); never written back to the user's config.
-        let yaml = RadioTransportYAML.inject(conf[FipsNodeShared.yamlKey] as? String ?? "")
+        // lane (app/Radio), and who may open flows to the phone (none unless
+        // the app said); neither is written back to the user's config.
+        let yaml = InboundYAML.inject(
+            RadioTransportYAML.inject(conf[FipsNodeShared.yamlKey] as? String ?? ""),
+            npubs: conf[FipsNodeShared.inboundKey] as? [String] ?? [])
         let ctx = Unmanaged.passUnretained(self).toOpaque()
 
         // FipsNodeStart blocks until the node is up (up to ~30 s).
