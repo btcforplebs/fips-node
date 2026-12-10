@@ -50,6 +50,14 @@ final class AppModel {
     /// LAN lane (app/Nearby, runs in the tunnel): on by default, like
     /// fips-android. Its switch is Advanced > LAN.
     @ObservationIgnored private(set) var nearby: NearbyModel!
+    /// Where Ways to connect reads its stats: the tunnel (a demo source under
+    /// `-waysDemo YES` in Debug, for simulator stills).
+    var waysSource: StatusSource {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "waysDemo") { return WaysDemoSource() }
+        #endif
+        return source
+    }
     @ObservationIgnored private(set) var source: TunnelSource!
     @ObservationIgnored private var pushTask: Task<Void, Never>?
 
@@ -138,6 +146,13 @@ struct RootView: View {
             }
         }
         .task { app.runDevHooks() }
+        #if DEBUG
+        // `-showWays YES`: open Ways to connect over the home (simulator stills).
+        .fullScreenCover(isPresented: .constant(UserDefaults.standard.bool(forKey: "showWays"))) {
+            WaysToConnectView(nearby: app.nearby, bluetooth: app.bluetooth,
+                              model: WaysModel(source: app.waysSource), yaml: app.savedYAML)
+        }
+        #endif
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, app.keyProblem != nil { app.ensureKey() }
         }
@@ -172,17 +187,12 @@ struct AdvancedTabs: View {
             }
             .tabItem { Label("Key", systemImage: "key") }
             .tag("key")
-            NavigationStack {
-                List { NearbyLANSwitch(model: app.nearby) }
-                    .scrollContentBackground(.hidden)
-                    .background(FipsNodeTheme.page)
-                    .navigationTitle("LAN")
-            }
-            .tabItem { Label("LAN", systemImage: "wifi") }
-            .tag("lan")
-            BluetoothView(model: app.bluetooth)
-                .tabItem { Label("Bluetooth", systemImage: "antenna.radiowaves.left.and.right") }
-                .tag("bluetooth")
+            // fips-android's "Ways to connect": LAN, Bluetooth (details one
+            // tap down) and the internet peers, each with its switch and stats.
+            WaysToConnectView(nearby: app.nearby, bluetooth: app.bluetooth,
+                              model: WaysModel(source: app.waysSource), yaml: app.savedYAML)
+                .tabItem { Label("Connect", systemImage: "point.3.filled.connected.trianglepath.dotted") }
+                .tag("ways")
         }
     }
 }

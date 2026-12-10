@@ -65,10 +65,15 @@ final class WakeHold {
 
 struct BluetoothView: View {
     @Bindable var model: BluetoothModel
+    /// Pushed from Ways to connect, inside its NavigationStack.
+    var inStack = false
     private var st: BLELane.Status { model.status }
 
     var body: some View {
-        NavigationStack {
+        if inStack { content } else { NavigationStack { content } }
+    }
+
+    private var content: some View {
             List {
                 Section {
                     Toggle("Bluetooth nearby", isOn: $model.on)
@@ -102,7 +107,6 @@ struct BluetoothView: View {
             .scrollContentBackground(.hidden)
             .background(FipsNodeTheme.page)
             .navigationTitle("Bluetooth")
-        }
     }
 
     private func row(_ k: String, _ v: String) -> some View {
