@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CryptoKit
 
 /// The bridge port: lets an app that carries the radio hop for the node
 /// (an event app open on screen, using Multipeer) hook into it with no
@@ -35,6 +36,21 @@ import Darwin
 /// range, at most `maxPeers` distinct neighbours per node run, one dial per
 /// npub per `minRedial`, and a global rate cap. Noise still decides who the
 /// link is with: a wrong npub never completes a handshake.
+///
+/// Client contract (docs/BRIDGE_CONTRACT.md): any app can ask whether the
+/// node is up and what it is, and turn a name into its mesh address, the way
+/// fips-android's `org.fips.client` does with `Status` / `Resolve`. Replies
+/// carry Android's `ok` / `addr` / `registered` keys too:
+///
+///     app -> {"v":1,"op":"status"}
+///     node <- {"v":1,"op":"status","ok":"status","running":true,"npub":"…","address":"fd…",
+///              "mtu":1280,"dns_server":"fd00::53","uptime_s":93,"peers":[{"npub":"…",…}],"peers_total":1}
+///     app -> {"v":1,"op":"resolve","name":"<npub>.fips"}      (or "npub":"<npub>")
+///     node <- {"v":1,"op":"resolve","ok":"resolved","npub":"…","name":"<npub>.fips",
+///              "addr":"fd…","registered":true}
+///
+/// Both answer from one snapshot (status JSON + show_peers) taken at most
+/// once a second, like `hello`, so a flood never costs more engine calls.
 public enum BridgeControl {
     public static let port: UInt16 = 4240
     public static let relayPorts: ClosedRange<UInt16> = 42100...42899
@@ -46,6 +62,12 @@ public enum BridgeControl {
         case dialRadio(npub: String, port: UInt16)
         /// Is `npub` an authenticated peer over the radio relay at `port`?
         case linked(npub: String, port: UInt16)
+        /// Is the node up, its npub / fd address, its peers.
+        case status
+        /// The mesh address of `npub` (from `<npub>.fips` or a bare npub).
+        case resolve(npub: String)
+        /// A resolve whose name isn't a valid `<npub>.fips`: answered with an error.
+        case badName
     }
 
     public static func parse(_ d: Data) -> Request? {
@@ -53,6 +75,10 @@ public enum BridgeControl {
               (o["v"] as? NSNumber)?.intValue == 1, let op = o["op"] as? String else { return nil }
         switch op {
         case "hello": return .hello
+        case "status": return .status
+        case "resolve":
+            guard let name = (o["name"] as? String) ?? (o["npub"] as? String) else { return .badName }
+            return MeshName.npub(of: name).map { .resolve(npub: $0) } ?? .badName
         case "dial", "linked":
             guard let n = o["npub"] as? String, NearbyAdvert.isNpub(n),
                   let p = (o["port"] as? NSNumber)?.intValue, p >= Int(relayPorts.lowerBound), p <= Int(relayPorts.upperBound)
@@ -153,14 +179,24 @@ public final class BridgeControlService: @unchecked Sendable {
     private var waiters: [sockaddr_in] = []
     private var backlog = 0
     private let port: UInt16
+    /// The client contract's view (status + resolve), its own 1 s cache.
+    private let readSnapshot: () -> BridgeSnapshot
+    private var snapshotCache = NodeInfoCache()
+    private var snapshot = BridgeSnapshot.stopped
+    private var snapshotWaiters: [(to: sockaddr_in, req: BridgeControl.Request)] = []
 
     public convenience init(node: NearbyNode, port: UInt16 = BridgeControl.port) {
-        self.init(engine: FipsNodeEngine(node: node), port: port)
+        self.init(engine: FipsNodeEngine(node: node), port: port) {
+            let status = node.statusJSON()
+            let running = status.flatMap { FipsNodeEngine.parseStatus($0) }?.running ?? false
+            return BridgeSnapshot.make(status: status, peers: running ? node.control("show_peers", nil, 2000) : nil)
+        }
     }
 
-    init(engine: NearbyEngine, port: UInt16 = BridgeControl.port) {
+    init(engine: NearbyEngine, port: UInt16 = BridgeControl.port, snapshot: @escaping () -> BridgeSnapshot = { .stopped }) {
         self.engine = engine
         self.port = port
+        self.readSnapshot = snapshot
     }
 
     /// After the node is up. Idempotent.
@@ -168,6 +204,7 @@ public final class BridgeControlService: @unchecked Sendable {
         queue.async { [self] in
             guard fd < 0 else { return }
             limiter.reset(); radioLimiter.reset(); cache = NodeInfoCache(); waiters = []
+            snapshotCache = NodeInfoCache(); snapshot = .stopped; snapshotWaiters = []
             let s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
             guard s >= 0 else { return }
             var a = NearbyRelay.loopback(port: port)
@@ -220,6 +257,16 @@ public final class BridgeControlService: @unchecked Sendable {
             dial(npub: npub, address: BridgeControl.relayAddress(port), radio: false, from: from)
         case let .dialRadio(npub, port):
             dial(npub: npub, address: BridgeControl.radioRelayAddress(port), radio: true, from: from)
+        case .badName:
+            send(BridgeControl.badName(), to: from)
+        case .status, .resolve:
+            let now = Date()
+            if snapshotCache.reply != nil, now.timeIntervalSince(snapshotCache.at) < 30 {
+                answer(req, from: snapshot, to: from)
+            } else if snapshotWaiters.count < Self.maxWaiters {
+                snapshotWaiters.append((from, req))
+            }
+            if snapshotCache.needsRefresh(now: now) { refreshSnapshot() }
         case let .linked(npub, port):
             guard let address = BridgeControl.radioRelayAddress(port), backlog < Self.maxBacklog else {
                 send(BridgeControl.reply(["op": "linked", "npub": npub, "port": Int(port), "up": false, "why": "busy"]), to: from); return
@@ -281,6 +328,28 @@ public final class BridgeControlService: @unchecked Sendable {
     }
 
     /// On `queue`.
+    private func answer(_ req: BridgeControl.Request, from snap: BridgeSnapshot, to: sockaddr_in) {
+        switch req {
+        case .status: send(snap.statusReply(), to: to)
+        case let .resolve(npub): send(snap.resolveReply(npub: npub), to: to)
+        default: break
+        }
+    }
+
+    /// On `queue`: one snapshot read at a time, on the engine queue.
+    private func refreshSnapshot() {
+        engineQueue.async { [self] in
+            let snap = readSnapshot()
+            queue.async { [self] in
+                snapshot = snap
+                snapshotCache.store(snap.statusReply(), now: Date())
+                let w = snapshotWaiters; snapshotWaiters = []
+                w.forEach { answer($0.req, from: snap, to: $0.to) }
+            }
+        }
+    }
+
+    /// On `queue`.
     private func send(_ d: Data, to: sockaddr_in) {
         guard fd >= 0 else { return }
         var to = to
@@ -289,5 +358,213 @@ public final class BridgeControlService: @unchecked Sendable {
                 sendto(fd, b.baseAddress, d.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
             } }
         }
+    }
+}
+
+/// `<npub>.fips` names and mesh addresses (pure, tested). A mesh address is
+/// `fd` + the first 15 bytes of SHA-256(x-only key), the same as upstream's
+/// `FipsAddress::from_node_addr(NodeAddr::from_pubkey(..))`, so it needs no
+/// engine call. Only the node can *route* to it, which is what `registered`
+/// in a resolve reply is about.
+public enum MeshName {
+    /// The npub in `npub1….fips`, `npub1….fips.` or a bare `npub1…`, with a
+    /// valid bech32 checksum and a 32-byte key; nil for anything else.
+    public static func npub(of name: String) -> String? {
+        var n = name.lowercased()
+        if n.hasSuffix(".") { n.removeLast() }
+        if n.hasSuffix(".fips") { n.removeLast(5) }
+        return key(npub: n) == nil ? nil : n
+    }
+
+    /// The 32-byte x-only key in an npub, checksum verified (BIP-173 bech32).
+    public static func key(npub: String) -> Data? {
+        guard NearbyAdvert.isNpub(npub) else { return nil }
+        let charset = Array("qpzry9x8gf2tvdw0s3jn54khce6mua7l")
+        var values: [UInt8] = []
+        for c in npub.dropFirst(5) {
+            guard let i = charset.firstIndex(of: c) else { return nil }
+            values.append(UInt8(i))
+        }
+        let hrp = Array("npub".utf8)
+        guard polymod(hrp.map { $0 >> 5 } + [0] + hrp.map { $0 & 31 } + values) == 1 else { return nil }
+        var acc = 0, bits = 0
+        var out = Data()
+        for v in values.dropLast(6) {
+            acc = (acc << 5) | Int(v); bits += 5
+            if bits >= 8 { bits -= 8; out.append(UInt8((acc >> bits) & 0xff)) }
+        }
+        guard out.count == 32, acc & ((1 << bits) - 1) == 0 else { return nil }
+        return out
+    }
+
+    /// The mesh address (`fd…`, RFC 5952 text) of an npub, or nil.
+    public static func address(npub: String) -> String? {
+        guard let k = key(npub: npub) else { return nil }
+        var bytes = [UInt8](repeating: 0, count: 16)
+        bytes[0] = 0xfd
+        bytes[1...] = Array(SHA256.hash(data: k).prefix(15))[...]
+        var a = in6_addr()
+        withUnsafeMutableBytes(of: &a) { $0.copyBytes(from: bytes) }
+        var buf = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+        guard inet_ntop(AF_INET6, &a, &buf, socklen_t(buf.count)) != nil else { return nil }
+        return String(cString: buf)
+    }
+
+    private static func polymod(_ values: [UInt8]) -> UInt32 {
+        let g: [UInt32] = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3]
+        var chk: UInt32 = 1
+        for v in values {
+            let b = chk >> 25
+            chk = ((chk & 0x1ffffff) << 5) ^ UInt32(v)
+            for i in 0..<5 where (b >> i) & 1 == 1 { chk ^= g[i] }
+        }
+        return chk
+    }
+}
+
+/// The node as the client contract sees it: its status JSON and its peers,
+/// read together at most once a second (pure, tested).
+struct BridgeSnapshot: Equatable {
+    var running: Bool
+    var npub: String?
+    /// The status JSON's fields a client may read (`address`, `mtu`, …).
+    var fields: [String: AnyHashable]
+    /// show_peers rows, trimmed to `peerKeys`.
+    var peers: [[String: AnyHashable]]
+    var readError: String?
+
+    static let statusKeys = ["npub", "address", "mtu", "dns_server", "uptime_s"]
+    /// fips-android's status peer fields that the iOS engine has.
+    static let peerKeys = ["npub", "node_addr", "display_name", "connectivity", "last_seen_ms", "authenticated_at_ms", "srtt_ms", "transport", "transport_addr"]
+    /// macOS caps a loopback UDP datagram at net.inet.udp.maxdgram (9216).
+    static let maxReply = 8192
+
+    static let stopped = BridgeSnapshot(running: false, npub: nil, fields: [:], peers: [], readError: nil)
+
+    static func make(status: Data?, peers: (rc: Int32, text: String)?) -> BridgeSnapshot {
+        guard let status, let o = (try? JSONSerialization.jsonObject(with: status)) as? [String: Any],
+              o["running"] as? Bool == true, let npub = o["npub"] as? String, NearbyAdvert.isNpub(npub) else { return .stopped }
+        var fields: [String: AnyHashable] = [:]
+        for k in statusKeys { if let v = o[k] as? AnyHashable, v is String || v is NSNumber { fields[k] = v } }
+        var rows: [[String: AnyHashable]] = []
+        var err: String?
+        if let peers, peers.rc == 0,
+           let p = (try? JSONSerialization.jsonObject(with: Data(peers.text.utf8))) as? [String: Any],
+           let list = p["peers"] as? [[String: Any]] {
+            for r in list {
+                guard let n = r["npub"] as? String, NearbyAdvert.isNpub(n) else { continue }
+                var row: [String: AnyHashable] = [:]
+                for k in peerKeys { if let v = r[k] as? AnyHashable, v is String || v is NSNumber { row[k] = v } }
+                rows.append(row)
+            }
+        } else {
+            err = peers.map { "show_peers rc \($0.rc)" } ?? "show_peers not asked"
+        }
+        return BridgeSnapshot(running: true, npub: npub, fields: fields, peers: rows, readError: err)
+    }
+
+    /// Whether the node holds `npub`'s key now: itself, or a direct peer
+    /// (the key came with the Noise handshake).
+    func knows(_ npub: String) -> Bool { npub == self.npub || peers.contains { $0["npub"] as? String == npub } }
+
+    func statusReply() -> Data {
+        var o: [String: Any] = ["op": "status", "ok": "status", "running": running]
+        guard running else { return BridgeControl.reply(o) }
+        fields.forEach { o[$0.key] = $0.value }
+        if let readError { o["read_error"] = readError }
+        o["peers_total"] = peers.count
+        var keep = peers
+        while true {
+            o["peers"] = keep
+            let d = BridgeControl.reply(o)
+            if d.count <= Self.maxReply || keep.isEmpty { return d }
+            keep.removeLast(max(1, keep.count / 4))
+        }
+    }
+
+    func resolveReply(npub: String) -> Data {
+        guard let addr = MeshName.address(npub: npub) else { return BridgeControl.badName() }
+        return BridgeControl.reply(["op": "resolve", "ok": "resolved", "npub": npub, "name": "\(npub).fips",
+                                    "addr": addr, "registered": running && knows(npub)])
+    }
+}
+
+extension BridgeControl {
+    /// fips-android's error shape (`share.rs` `Response::Error`).
+    static func badName() -> Data {
+        reply(["op": "resolve", "error": "invalid_input", "message": "not a <npub>.fips name"])
+    }
+}
+
+/// A tiny client for the contract, for an app on the same phone (NV): one
+/// request, one reply, over UDP to 127.0.0.1:4240. Blocking; call it off the
+/// main thread. No reply within `timeout` means FIPS Node isn't running (or
+/// its tunnel is off): fall back to your own path.
+public struct BridgeClient {
+    public struct Status: Decodable, Equatable {
+        public var running: Bool
+        public var npub: String?
+        public var address: String?
+        public var mtu: Int?
+        public var dns_server: String?
+        public var uptime_s: UInt64?
+        public var peers_total: Int?
+        public var peers: [Peer]?
+        public struct Peer: Decodable, Equatable {
+            public var npub: String
+            public var node_addr: String?
+            public var display_name: String?
+            public var connectivity: String?
+        }
+    }
+
+    public struct Resolved: Decodable, Equatable {
+        public var npub: String
+        public var addr: String
+        /// The node holds this key now (itself or a direct peer), so the
+        /// first packet finds a route. When false, look `<npub>.fips` up
+        /// through the system resolver first: the tunnel's DNS teaches the node.
+        public var registered: Bool
+    }
+
+    public enum Failure: Error, Equatable { case noReply, badName, badReply }
+
+    public var port: UInt16
+    public var timeout: TimeInterval
+
+    public init(port: UInt16 = BridgeControl.port, timeout: TimeInterval = 1) {
+        self.port = port
+        self.timeout = timeout
+    }
+
+    public func status() throws -> Status {
+        try JSONDecoder().decode(Status.self, from: ask(#"{"v":1,"op":"status"}"#))
+    }
+
+    /// `name` is `<npub>.fips` or a bare npub.
+    public func resolve(_ name: String) throws -> Resolved {
+        guard let npub = MeshName.npub(of: name) else { throw Failure.badName }
+        let d = try ask(#"{"v":1,"op":"resolve","npub":"\#(npub)"}"#)
+        if let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], o["error"] != nil { throw Failure.badName }
+        guard let r = try? JSONDecoder().decode(Resolved.self, from: d) else { throw Failure.badReply }
+        return r
+    }
+
+    func ask(_ text: String) throws -> Data {
+        let s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard s >= 0 else { throw Failure.noReply }
+        defer { close(s) }
+        var tv = timeval(tv_sec: Int(timeout), tv_usec: Int32((timeout - floor(timeout)) * 1_000_000))
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        var to = NearbyRelay.loopback(port: port)
+        let out = Array(text.utf8)
+        let sent = withUnsafePointer(to: &to) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            sendto(s, out, out.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        } }
+        guard sent == out.count else { throw Failure.noReply }
+        var buf = [UInt8](repeating: 0, count: 9216)
+        let n = recv(s, &buf, buf.count, 0)
+        guard n > 0 else { throw Failure.noReply }
+        return Data(buf[0..<n])
     }
 }
