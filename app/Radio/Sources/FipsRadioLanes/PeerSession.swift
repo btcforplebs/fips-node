@@ -117,10 +117,12 @@ public final class PeerSession: @unchecked Sendable {
         guard state_ == .linked else { lock.unlock(); return }
         packetsOut += 1
         lock.unlock()
+        RadioWake.poke()
         channel.write(d)
     }
 
     private func received(_ d: Data) {
+        RadioWake.poke()
         lock.lock()
         var bytes = d
         if state_ == .exchanging {

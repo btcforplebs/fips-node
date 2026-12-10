@@ -482,3 +482,38 @@ final class NodeRestartTests: XCTestCase {
         XCTAssertFalse(BLELane.nodeGone(info(1, 5000), missed: 0))
     }
 }
+
+/// The app holds a background task on each poke: every packet, in either
+/// direction, must poke, or a heartbeat that woke us is dropped mid-relay.
+final class RadioWakeTests: XCTestCase {
+    final class Counter: @unchecked Sendable {
+        private let lock = NSLock(); private var n = 0
+        func bump() { lock.lock(); n += 1; lock.unlock() }
+        var value: Int { lock.lock(); defer { lock.unlock() }; return n }
+    }
+
+    override func tearDown() { RadioWake.set(nil) }
+
+    func testPacketsBothWaysPoke() {
+        let pokes = Counter()
+        RadioWake.set { pokes.bump() }
+        let ch = FakeChannel()
+        let s = PeerSession(channel: ch, direction: .outbound, ourKey: [UInt8](repeating: 1, count: 32), tag: "t")
+        s.start()
+        ch.peerSends(BLEWire.exchangeMessage(pubkey: [UInt8](repeating: 2, count: 32))!)
+        let link = FakeLink()
+        s.attach(link)
+        let beforeIn = pokes.value
+        ch.peerSends(FMPDeframerTests.est(10))
+        XCTAssertGreaterThan(pokes.value, beforeIn, "radio -> engine pokes")
+        let beforeOut = pokes.value
+        link.onFromEngine?(FMPDeframerTests.msg2())
+        XCTAssertGreaterThan(pokes.value, beforeOut, "engine -> radio pokes")
+        s.close("done")
+    }
+
+    func testNoHookIsHarmless() {
+        RadioWake.set(nil)
+        RadioWake.poke()
+    }
+}

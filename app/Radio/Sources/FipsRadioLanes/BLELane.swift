@@ -71,6 +71,11 @@ public final class BLELane: NSObject, @unchecked Sendable {
     static let redialAfter: TimeInterval = 20
     static let rescanEvery: TimeInterval = 30
     static let logLines = 40
+    /// State restoration: if iOS ends the app while it has Bluetooth work,
+    /// it relaunches it in the background on the next event for these
+    /// managers (needs the bluetooth-central/-peripheral background modes).
+    static let centralRestoreID = "fipsradio.central"
+    static let peripheralRestoreID = "fipsradio.peripheral"
 
     public init(bridge: NodeBridge = NodeBridge()) {
         self.bridge = bridge
@@ -191,10 +196,12 @@ public final class BLELane: NSObject, @unchecked Sendable {
             book = b
         }
         if central == nil {
-            central = CBCentralManager(delegate: self, queue: queue, options: [CBCentralManagerOptionShowPowerAlertKey: false])
+            central = CBCentralManager(delegate: self, queue: queue, options: [CBCentralManagerOptionShowPowerAlertKey: false,
+                                                                               CBCentralManagerOptionRestoreIdentifierKey: Self.centralRestoreID])
         }
         if peripheralManager == nil {
-            peripheralManager = CBPeripheralManager(delegate: self, queue: queue, options: [CBPeripheralManagerOptionShowPowerAlertKey: false])
+            peripheralManager = CBPeripheralManager(delegate: self, queue: queue, options: [CBPeripheralManagerOptionShowPowerAlertKey: false,
+                                                                                            CBPeripheralManagerOptionRestoreIdentifierKey: Self.peripheralRestoreID])
         }
         note("node \(info.npub.prefix(14))… radio port \(info.radioPort.map(String.init) ?? "-")")
         publish()
@@ -351,7 +358,17 @@ public final class BLELane: NSObject, @unchecked Sendable {
 // MARK: - CBCentralManagerDelegate, CBPeripheralDelegate
 
 extension BLELane: CBCentralManagerDelegate, CBPeripheralDelegate {
+    /// Relaunched by iOS: L2CAP channels don't survive a relaunch, so drop
+    /// any connection it hands back and let the scan dial afresh.
+    public func centralManager(_ c: CBCentralManager, willRestoreState dict: [String: Any]) {
+        RadioWake.poke()
+        let ps = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
+        for p in ps { c.cancelPeripheralConnection(p) }
+        note("restored by iOS (\(ps.count) peripheral\(ps.count == 1 ? "" : "s") dropped)")
+    }
+
     public func centralManagerDidUpdateState(_ c: CBCentralManager) {
+        RadioWake.poke()
         status.bluetooth = Self.name(c.state)
         if c.state == .poweredOn { startScan() } else {
             status.scanning = false
@@ -362,6 +379,7 @@ extension BLELane: CBCentralManagerDelegate, CBPeripheralDelegate {
 
     public func centralManager(_ c: CBCentralManager, didDiscover p: CBPeripheral,
                                advertisementData ad: [String: Any], rssi: NSNumber) {
+        RadioWake.poke()
         guard running, let book, book.hasRoom else { return }
         let id = p.identifier
         guard dialing[id] == nil, (cooldown[id] ?? .distantPast) <= Date() else { return }
@@ -374,6 +392,7 @@ extension BLELane: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     public func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
+        RadioWake.poke()
         guard let d = dialing[p.identifier] else { c.cancelPeripheralConnection(p); return }
         if let psm = d.psm { openChannel(p, psm: psm) } else { p.discoverServices([Self.fipsService]) }
     }
@@ -411,6 +430,7 @@ extension BLELane: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     public func peripheral(_ p: CBPeripheral, didOpen channel: CBL2CAPChannel?, error: Error?) {
+        RadioWake.poke()
         let id = p.identifier
         guard running, let book, let node, let channel, error == nil, dialing[id] != nil else {
             central?.cancelPeripheralConnection(p)
@@ -436,7 +456,17 @@ extension BLELane: CBCentralManagerDelegate, CBPeripheralDelegate {
 // MARK: - CBPeripheralManagerDelegate
 
 extension BLELane: CBPeripheralManagerDelegate {
+    /// Relaunched by iOS: the restored service carries an old PSM that no
+    /// longer exists, so clear it and publish afresh once powered on.
+    public func peripheralManager(_ pm: CBPeripheralManager, willRestoreState dict: [String: Any]) {
+        RadioWake.poke()
+        pm.stopAdvertising()
+        pm.removeAllServices()
+        note("restored by iOS (advert cleared)")
+    }
+
     public func peripheralManagerDidUpdateState(_ pm: CBPeripheralManager) {
+        RadioWake.poke()
         if pm.state == .poweredOn { startPeripheral() } else {
             publishedPSM = nil; service = nil
             status.advertising = false; status.psm = nil
@@ -469,6 +499,7 @@ extension BLELane: CBPeripheralManagerDelegate {
     }
 
     public func peripheralManager(_ pm: CBPeripheralManager, didOpen channel: CBL2CAPChannel?, error: Error?) {
+        RadioWake.poke()
         guard running, let book, let node, let channel, error == nil else { return }
         let central = channel.peer.identifier
         let byteChannel = L2CAPByteChannel(channel: channel, keepAlive: nil)

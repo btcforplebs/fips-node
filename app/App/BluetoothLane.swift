@@ -24,7 +24,38 @@ final class BluetoothModel {
     init(defaults: UserDefaults = .standard) {
         on = defaults.bool(forKey: Self.key)
         lane.onStatus = { [weak self] s in MainActor.assumeIsolated { self?.status = s } }
+        RadioWake.set { DispatchQueue.main.async { WakeHold.shared.poke() } }
         if on { lane.start() }
+    }
+}
+
+/// Keeps the app running for a few seconds after radio traffic or a
+/// Bluetooth event, so a packet that woke us gets relayed both ways before
+/// iOS suspends us again (one background task, renewed on each poke).
+@MainActor
+final class WakeHold {
+    static let shared = WakeHold()
+    static let holdFor: TimeInterval = 8
+    private var task: UIBackgroundTaskIdentifier = .invalid
+    private var last = Date.distantPast
+    private var ender: DispatchWorkItem?
+
+    func poke() {
+        last = Date()
+        if task == .invalid {
+            task = UIApplication.shared.beginBackgroundTask(withName: "fips-radio") { [weak self] in self?.end() }
+        }
+        ender?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.end() }
+        ender = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdFor, execute: w)
+    }
+
+    private func end() {
+        ender?.cancel(); ender = nil
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
     }
 }
 
@@ -60,7 +91,7 @@ struct BluetoothView: View {
                             Text(line).font(.caption2.monospaced())
                         }
                     } header: { Text("Log") } footer: {
-                        Text("Android can't dial an iPhone yet (it doesn't read the iPhone's PSM). With the app in the background, iPhones stop being found but keep dialing.")
+                        Text("Android can't dial an iPhone yet (it doesn't read the iPhone's PSM). With the phone locked, iOS pauses the app: the link goes quiet and comes back on the next Bluetooth wake, usually within a few minutes.")
                     }
                 }
             }
