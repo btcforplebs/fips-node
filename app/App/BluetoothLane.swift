@@ -37,11 +37,15 @@ final class WakeHold {
     static let shared = WakeHold()
     static let holdFor: TimeInterval = 8
     private var task: UIBackgroundTaskIdentifier = .invalid
+    /// When the hold was last re-armed: pokes within a second of it just
+    /// ride that hold, so busy traffic doesn't make a timer per packet.
     private var last = Date.distantPast
     private var ender: DispatchWorkItem?
 
     func poke() {
-        last = Date()
+        let now = Date()
+        if task != .invalid, now.timeIntervalSince(last) < 1 { return }
+        last = now
         if task == .invalid {
             task = UIApplication.shared.beginBackgroundTask(withName: "fips-radio") { [weak self] in self?.end() }
         }

@@ -56,6 +56,11 @@ public final class BLELane: NSObject, @unchecked Sendable {
     private var inboundCooldown: [UUID: Date] = [:]
     private var publishedPSM: UInt16?
     private var service: CBMutableService?
+    /// Handed back by iOS on a relaunch. CoreBluetooth ignores commands
+    /// until a manager is powered on, so restore only records them and
+    /// `.poweredOn` acts on them (Tron M1).
+    private var restoredPeripherals: [CBPeripheral] = []
+    private var clearRestoredGATT = false
 
     private struct Dial {
         let peripheral: CBPeripheral
@@ -107,6 +112,7 @@ public final class BLELane: NSObject, @unchecked Sendable {
                 for d in dialing.values { c.cancelPeripheralConnection(d.peripheral) }
             }
             dialing = [:]
+            restoredPeripherals = []; clearRestoredGATT = false
             if let pm = peripheralManager, pm.state == .poweredOn {
                 pm.stopAdvertising()
                 pm.removeAllServices()
@@ -358,19 +364,28 @@ public final class BLELane: NSObject, @unchecked Sendable {
 // MARK: - CBCentralManagerDelegate, CBPeripheralDelegate
 
 extension BLELane: CBCentralManagerDelegate, CBPeripheralDelegate {
-    /// Relaunched by iOS: L2CAP channels don't survive a relaunch, so drop
-    /// any connection it hands back and let the scan dial afresh.
+    /// Relaunched by iOS: L2CAP channels don't survive a relaunch, so the
+    /// connections it hands back are dropped and the scan dials afresh. This
+    /// runs before the manager is powered on, when commands are ignored, so
+    /// it only records them; `.poweredOn` cancels them.
     public func centralManager(_ c: CBCentralManager, willRestoreState dict: [String: Any]) {
         RadioWake.poke()
-        let ps = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
-        for p in ps { c.cancelPeripheralConnection(p) }
-        note("restored by iOS (\(ps.count) peripheral\(ps.count == 1 ? "" : "s") dropped)")
+        restoredPeripherals = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
+        let n = restoredPeripherals.count
+        note("restored by iOS (\(n) peripheral\(n == 1 ? "" : "s") to drop)")
     }
 
     public func centralManagerDidUpdateState(_ c: CBCentralManager) {
         RadioWake.poke()
         status.bluetooth = Self.name(c.state)
-        if c.state == .poweredOn { startScan() } else {
+        if c.state == .poweredOn {
+            if !restoredPeripherals.isEmpty {
+                for p in restoredPeripherals { c.cancelPeripheralConnection(p) }
+                note("dropped \(restoredPeripherals.count) restored peripheral(s)")
+                restoredPeripherals = []
+            }
+            startScan()
+        } else {
             status.scanning = false
             for id in Array(dialing.keys) { endDial(id, "bluetooth \(status.bluetooth)") }
             publish()
@@ -398,10 +413,12 @@ extension BLELane: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     public func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
+        RadioWake.poke()
         endDial(p.identifier, "connect failed \(error?.localizedDescription ?? "")")
     }
 
     public func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
+        RadioWake.poke()
         let s = dialing[p.identifier]?.session
         endDial(p.identifier, "disconnected")
         s?.close("disconnected")
@@ -457,17 +474,25 @@ extension BLELane: CBCentralManagerDelegate, CBPeripheralDelegate {
 
 extension BLELane: CBPeripheralManagerDelegate {
     /// Relaunched by iOS: the restored service carries an old PSM that no
-    /// longer exists, so clear it and publish afresh once powered on.
+    /// longer exists. Commands are ignored before power-on, so this only
+    /// flags it; `.poweredOn` clears it before publishing afresh.
     public func peripheralManager(_ pm: CBPeripheralManager, willRestoreState dict: [String: Any]) {
         RadioWake.poke()
-        pm.stopAdvertising()
-        pm.removeAllServices()
-        note("restored by iOS (advert cleared)")
+        clearRestoredGATT = true
+        note("restored by iOS (advert to clear)")
     }
 
     public func peripheralManagerDidUpdateState(_ pm: CBPeripheralManager) {
         RadioWake.poke()
-        if pm.state == .poweredOn { startPeripheral() } else {
+        if pm.state == .poweredOn {
+            if clearRestoredGATT {
+                pm.stopAdvertising()
+                pm.removeAllServices()
+                clearRestoredGATT = false
+                note("restored advert cleared")
+            }
+            startPeripheral()
+        } else {
             publishedPSM = nil; service = nil
             status.advertising = false; status.psm = nil
             publish()
