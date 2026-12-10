@@ -55,7 +55,11 @@ final class AppModel {
 
     init() {
         AdvancedMode.migrate() // one Advanced switch for settings, status and home
-        let start = NodeConfig.loadOrCreate()
+        // The npub picks this phone's public nodes (PublicBootstrap); the key
+        // is made here if new, as ensureKey would a line later.
+        let firstNpub = (try? NodeKeyStore(accessGroup: FipsNodeShared.keyAccessGroup).loadOrGenerate())
+            .flatMap(AppModel.npub(for:))
+        let start = NodeConfig.loadOrCreate(npub: firstNpub)
         yaml = start
         savedYAML = start
         configProblem = ConfigRules.problem(start)

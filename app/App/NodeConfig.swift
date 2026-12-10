@@ -12,15 +12,31 @@ enum NodeConfig {
     /// 3: `.fips` names on (dns.enabled: true).
     /// 4: zero setup (Tod 12-09): a fresh install dials the droplet. Only a
     /// fresh install gets it; any saved config keeps its peers.
-    static let version = 4
+    /// 5: also two of join.fips.network's recommended nodes, picked by npub
+    /// hash and dialed via their Nostr adverts (PublicBootstrap, Tod 12-10,
+    /// like fips-android). Needs the node's npub, so a run without one (the
+    /// Keychain locked on first launch) writes v4 and upgrades next time. An
+    /// unedited v4 starter upgrades; an edited config is never touched.
+    static let version = 5
 
-    static func loadOrCreate(_ d: UserDefaults = .standard) -> String {
+    /// `npub` is the node's mesh npub, or nil when the key can't be read.
+    static func loadOrCreate(_ d: UserDefaults = .standard, npub: String?) -> String {
         let saved = d.string(forKey: defaultsKey) ?? ""
         let v = d.integer(forKey: versionKey)
         guard !saved.isEmpty else {
-            save(starterYAML, d)
+            let fresh = npub.map(starter(npub:)) ?? starterYAML
+            save(fresh, d)
+            d.set(npub == nil ? 4 : version, forKey: versionKey)
+            return fresh
+        }
+        if v == 4, saved == starterYAML {
+            // The unedited droplet-only starter: add the public nodes once
+            // the npub is known, else wait as v4.
+            guard let npub else { return saved }
+            let next = starter(npub: npub)
+            save(next, d)
             d.set(version, forKey: versionKey)
-            return starterYAML
+            return next
         }
         if v >= 3 || (v == 2 && saved != starterYAMLv2) {
             // v3, or edited by the user: keep it as is, peers included.
@@ -35,11 +51,22 @@ enum NodeConfig {
 
     static func save(_ yaml: String, _ d: UserDefaults = .standard) { d.set(yaml, forKey: defaultsKey) }
 
+    /// The v5 starter for the node with `npub`: v4 (the droplet) plus its two
+    /// PublicBootstrap picks, dialed `via_nostr`, and offchain.pub as an
+    /// advert relay because that is where their adverts are. Still nothing
+    /// advertised and configured_only: the picks are configured peers.
+    static func starter(npub: String) -> String {
+        let relays = #"advert_relays: ["wss://relay.primal.net", "wss://relay.btcforplebs.com"]"#
+        let withOffchain = #"advert_relays: ["wss://relay.primal.net", "wss://relay.btcforplebs.com", ""# + PublicBootstrap.advertRelay + #""]"#
+        precondition(starterYAML.contains(relays))
+        return starterYAML.replacingOccurrences(of: relays, with: withOffchain) + PublicBootstrap.peersYAML(ownNpub: npub)
+    }
+
     /// Leaf-only; UDP on port 0 (a fresh random port each start); Nostr
     /// rendezvous on primal + btcforplebs that only answers peers added under
     /// Advanced, with nothing advertised, so the phone's IP never goes out on
     /// relays (Logen 08ebd49c). Same as Tom's Android A3. ConfigRules keeps it so.
-    /// One peer: the droplet (`PublicNodes.middle`), dialed directly over UDP
+    /// The v4 starter, and v5's base. One peer: the droplet (`PublicNodes.middle`), dialed directly over UDP
     /// (`via_nostr: false`), so the phone reaches the mesh with no setup and
     /// still only dials out.
     static let starterYAML = """
