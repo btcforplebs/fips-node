@@ -13,6 +13,7 @@
 mod node;
 pub mod config;
 pub mod dns;
+pub mod filter;
 pub mod c_api;
 mod logging;
 
@@ -32,6 +33,49 @@ pub use logging::{LogSink, set_log_sink};
 /// the node's pump thread or its `.fips` resolver, never two at once. It must not block for long: while it runs, the
 /// node's queue to the app fills and the node drops (and counts) packets.
 pub type PacketSink = Box<dyn Fn(&[u8]) + Send + 'static>;
+
+/// The TCP MSS ceiling for SYN-flagged segments both ways: the same as
+/// fips-android's (`tun.rs`). The engine clamps nothing on an app-owned TUN
+/// path but a SYN it held for a handshake (`Node::enable_app_owned_tun`), and
+/// asks the embedder to clamp both directions.
+pub const MAX_MSS: u16 = 1220;
+
+/// Clamp a TCP SYN or SYN-ACK's MSS option to [`MAX_MSS`] (only ever lowers;
+/// fixes the checksum). True when it changed the packet.
+pub fn clamp_mss(packet: &mut [u8]) -> bool {
+    fips::ipv6tun::tcp_mss::clamp_tcp_mss(packet, MAX_MSS)
+}
+
+/// A packet from the phone on its way into the mesh: MSS clamped, and its
+/// flow tracked before the send, so a reply (or the node's own ICMPv6 error
+/// about it) is let back in even if this one is then dropped.
+fn prepare_outbound(firewall: &filter::Firewall, pkt: &[u8]) -> Vec<u8> {
+    let mut pkt = pkt.to_vec();
+    clamp_mss(&mut pkt);
+    firewall.note_outbound(&pkt);
+    pkt
+}
+
+/// A packet from the mesh for the phone: false when the inbound filter drops
+/// it, else MSS clamped and ready to hand over.
+fn admit_inbound(firewall: &filter::Firewall, pkt: &mut [u8]) -> bool {
+    if !firewall.allow_inbound(pkt) {
+        return false;
+    }
+    clamp_mss(pkt);
+    true
+}
+
+/// The mesh addresses of a config's peers, for [`filter::Firewall`]. A peer
+/// whose npub does not decode is left out (the engine refuses it anyway).
+pub fn peer_addresses(config: &fips::Config) -> Vec<Ipv6Addr> {
+    config
+        .peers
+        .iter()
+        .filter_map(|p| fips::fips_core::identity::PeerIdentity::from_npub(p.npub.trim()).ok())
+        .map(|id| id.address().to_ipv6())
+        .collect()
+}
 
 /// How long the pump waits for a packet before it looks at its stop flag.
 const PUMP_POLL: Duration = Duration::from_millis(200);
@@ -67,6 +111,7 @@ struct Counters {
     to_mesh_rejected: AtomicU64,
     from_mesh: AtomicU64,
     from_mesh_bytes: AtomicU64,
+    from_mesh_filtered: AtomicU64,
 }
 
 /// What [`FipsNode::status`] reports, serialised as the status JSON.
@@ -97,6 +142,9 @@ pub struct Status {
     /// Packets from the mesh handed to the phone, and their bytes.
     pub packets_from_mesh: u64,
     pub bytes_from_mesh: u64,
+    /// Dropped by the inbound filter ([`filter`]): new flows from nodes not
+    /// in `peers:`, and anything it can't read.
+    pub filtered_from_mesh: u64,
 }
 
 impl Status {
@@ -114,6 +162,7 @@ impl Status {
             rejected_to_mesh: 0,
             packets_from_mesh: 0,
             bytes_from_mesh: 0,
+            filtered_from_mesh: 0,
         }
     }
 
@@ -135,6 +184,7 @@ pub struct FipsNode {
     control: node::NodeControl,
     netmon: fips::NetmonTrigger,
     counters: Arc<Counters>,
+    firewall: Arc<filter::Firewall>,
     pump_stop: Arc<AtomicBool>,
     pump: Option<std::thread::JoinHandle<()>>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
@@ -164,6 +214,8 @@ impl FipsNode {
     pub fn start(nsec: &str, yaml: &str, sink: PacketSink) -> Result<Self> {
         let identity = Identity::from_secret_key(decode_nsec(nsec.trim()).context("not a valid nsec")?);
         let config = config::parse(yaml)?;
+        let firewall = Arc::new(filter::Firewall::new());
+        firewall.set_allowed_peers(peer_addresses(&config));
         let node::Spawned { npub, address, mtu, dns: responder, tun, control, netmon, stop, thread } =
             node::spawn(identity, config, "fipsnode")?;
         let (to_mesh, from_mesh) = tun;
@@ -173,11 +225,16 @@ impl FipsNode {
         let pump = {
             let sink = sink.clone();
             let counters = counters.clone();
+            let firewall = firewall.clone();
             let pump_stop = pump_stop.clone();
             std::thread::Builder::new().name("fipsnode-pump".into()).spawn(move || {
                 while !pump_stop.load(Ordering::Relaxed) {
                     match from_mesh.recv_timeout(PUMP_POLL) {
-                        Ok(pkt) => {
+                        Ok(mut pkt) => {
+                            if !admit_inbound(&firewall, &mut pkt) {
+                                counters.from_mesh_filtered.fetch_add(1, Ordering::Relaxed);
+                                continue;
+                            }
                             counters.from_mesh.fetch_add(1, Ordering::Relaxed);
                             counters.from_mesh_bytes.fetch_add(pkt.len() as u64, Ordering::Relaxed);
                             dns::deliver(&sink, &pkt);
@@ -219,6 +276,7 @@ impl FipsNode {
             control,
             netmon,
             counters,
+            firewall,
             pump_stop,
             pump: Some(pump),
             stop: Some(stop),
@@ -248,10 +306,12 @@ impl FipsNode {
         if self.resolver.as_ref().is_some_and(|r| r.take(pkt)) {
             return Ok(());
         }
-        match self.to_mesh.try_send(pkt.to_vec()) {
+        let pkt = prepare_outbound(&self.firewall, pkt);
+        let len = pkt.len() as u64;
+        match self.to_mesh.try_send(pkt) {
             Ok(()) => {
                 self.counters.to_mesh.fetch_add(1, Ordering::Relaxed);
-                self.counters.to_mesh_bytes.fetch_add(pkt.len() as u64, Ordering::Relaxed);
+                self.counters.to_mesh_bytes.fetch_add(len, Ordering::Relaxed);
                 Ok(())
             }
             Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
@@ -298,6 +358,7 @@ impl FipsNode {
             rejected_to_mesh: get(&c.to_mesh_rejected),
             packets_from_mesh: get(&c.from_mesh),
             bytes_from_mesh: get(&c.from_mesh_bytes),
+            filtered_from_mesh: get(&c.from_mesh_filtered),
         }
     }
 
@@ -355,6 +416,74 @@ mod tests {
         assert_eq!(npub_of(&format!("  {nsec}\n")).unwrap(), npub, "whitespace from a paste");
         assert!(npub_of("nsec1notakey").is_err());
         assert!(npub_of(&npub).is_err(), "an npub is not a key");
+    }
+
+    fn syn(src: Ipv6Addr, sport: u16, dst: Ipv6Addr, dport: u16, flags: u8, mss: u16) -> Vec<u8> {
+        // IPv6 + 24-byte TCP header with one MSS option.
+        let mut p = vec![0u8; 64];
+        p[0] = 0x60;
+        p[4..6].copy_from_slice(&24u16.to_be_bytes());
+        p[6] = 6;
+        p[7] = 64;
+        p[8..24].copy_from_slice(&src.octets());
+        p[24..40].copy_from_slice(&dst.octets());
+        p[40..42].copy_from_slice(&sport.to_be_bytes());
+        p[42..44].copy_from_slice(&dport.to_be_bytes());
+        p[52] = 6 << 4; // data offset 6 words
+        p[53] = flags;
+        p[60] = 2;
+        p[61] = 4;
+        p[62..64].copy_from_slice(&mss.to_be_bytes());
+        fips::ipv6tun::tcp_mss::recalculate_l4_checksum(&mut p);
+        p
+    }
+
+    fn mss_of(p: &[u8]) -> u16 {
+        u16::from_be_bytes([p[62], p[63]])
+    }
+
+    const ME: &str = "fd00::1";
+    const PEER: &str = "fd00::2";
+    const STRANGER: &str = "fd00::3";
+
+    /// The phone's SYN leaves with MSS at most 1220, and its flow is tracked.
+    #[test]
+    fn outbound_syn_is_clamped_and_tracked() {
+        let f = filter::Firewall::new();
+        let out = prepare_outbound(&f, &syn(ME.parse().unwrap(), 40000, STRANGER.parse().unwrap(), 443, 0x02, 1460));
+        assert_eq!(mss_of(&out), MAX_MSS);
+        let mut reply = syn(STRANGER.parse().unwrap(), 443, ME.parse().unwrap(), 40000, 0x12, 1460);
+        assert!(admit_inbound(&f, &mut reply), "the SYN-ACK to our SYN is let in");
+        assert_eq!(mss_of(&reply), MAX_MSS, "and clamped on the way in too");
+        let mut small = syn(ME.parse().unwrap(), 40001, STRANGER.parse().unwrap(), 443, 0x02, 1000);
+        small = prepare_outbound(&f, &small);
+        assert_eq!(mss_of(&small), 1000, "only ever lowers");
+    }
+
+    /// A stranger can't open a flow; a configured peer can, clamped.
+    #[test]
+    fn inbound_from_strangers_is_dropped_and_peers_pass_clamped() {
+        let f = filter::Firewall::new();
+        f.set_allowed_peers([PEER.parse().unwrap()]);
+        let mut from_stranger = syn(STRANGER.parse().unwrap(), 50000, ME.parse().unwrap(), 22, 0x02, 1460);
+        assert!(!admit_inbound(&f, &mut from_stranger));
+        let mut from_peer = syn(PEER.parse().unwrap(), 50000, ME.parse().unwrap(), 22, 0x02, 1460);
+        assert!(admit_inbound(&f, &mut from_peer));
+        assert_eq!(mss_of(&from_peer), MAX_MSS);
+    }
+
+    #[test]
+    fn peer_addresses_come_from_the_config() {
+        let a = generate_nsec();
+        let npub = npub_of(&a).unwrap();
+        let cfg = config::parse(&format!(
+            "peers:\n  - npub: \"{npub}\"\n    addresses:\n      - transport: udp\n        addr: \"127.0.0.1:9\"\n"
+        ))
+        .unwrap();
+        assert_eq!(peer_addresses(&cfg), vec![address_of(&a).unwrap()]);
+        let mut bad = cfg.clone();
+        bad.peers[0].npub = "npub1bad".into();
+        assert!(peer_addresses(&bad).is_empty(), "an npub that doesn't decode is left out");
     }
 
     #[test]

@@ -12,6 +12,10 @@ use std::time::{Duration, Instant};
 use fipsnode::{FipsNode, generate_nsec, npub_of};
 
 fn packet(src: Ipv6Addr, dst: Ipv6Addr, payload: &[u8]) -> Vec<u8> {
+    packet_ports(src, 40000, dst, 9, payload)
+}
+
+fn packet_ports(src: Ipv6Addr, sport: u16, dst: Ipv6Addr, dport: u16, payload: &[u8]) -> Vec<u8> {
     let udp_len = 8 + payload.len();
     let mut p = vec![0u8; 40 + udp_len];
     p[0] = 0x60;
@@ -20,8 +24,8 @@ fn packet(src: Ipv6Addr, dst: Ipv6Addr, payload: &[u8]) -> Vec<u8> {
     p[7] = 64;
     p[8..24].copy_from_slice(&src.octets());
     p[24..40].copy_from_slice(&dst.octets());
-    p[40..42].copy_from_slice(&40000u16.to_be_bytes());
-    p[42..44].copy_from_slice(&9u16.to_be_bytes());
+    p[40..42].copy_from_slice(&sport.to_be_bytes());
+    p[42..44].copy_from_slice(&dport.to_be_bytes());
     p[44..46].copy_from_slice(&(udp_len as u16).to_be_bytes());
     p[48..].copy_from_slice(payload);
     p
@@ -33,9 +37,13 @@ fn sink() -> (fipsnode::PacketSink, Receiver<Vec<u8>>) {
 }
 
 fn reach(from: &FipsNode, to: &FipsNode, to_rx: &Receiver<Vec<u8>>, payload: &[u8], within: Duration) -> bool {
+    reach_ports(from, 40000, to, 9, to_rx, payload, within)
+}
+
+fn reach_ports(from: &FipsNode, sport: u16, to: &FipsNode, dport: u16, to_rx: &Receiver<Vec<u8>>, payload: &[u8], within: Duration) -> bool {
     let end = Instant::now() + within;
     while Instant::now() < end {
-        let _ = from.send_packet(&packet(from.address(), to.address(), payload));
+        let _ = from.send_packet(&packet_ports(from.address(), sport, to.address(), dport, payload));
         let poll_end = Instant::now() + Duration::from_millis(250);
         while let Some(left) = poll_end.checked_duration_since(Instant::now()) {
             match to_rx.recv_timeout(left) {
@@ -92,7 +100,7 @@ fn radio_instance_carries_a_relayed_link_and_never_the_internet() {
     let b_port = b_sock.local_addr().unwrap().port();
     drop(b_sock);
     let (b_sink, b_rx) = sink();
-    let b_yaml = format!("node:\n  leaf_only: true\n  rendezvous:\n    nostr:\n      enabled: false\ndns:\n  enabled: false\ntransports:\n  udp:\n    bind_addr: \"127.0.0.1:{b_port}\"\npeers: []\n");
+    let b_yaml = format!("node:\n  leaf_only: true\n  rendezvous:\n    nostr:\n      enabled: false\ndns:\n  enabled: false\ntransports:\n  udp:\n    bind_addr: \"127.0.0.1:{b_port}\"\npeers:\n  - npub: \"{a_npub}\"\n    addresses:\n      - transport: udp\n        addr: \"127.0.0.1:1\"\n", a_npub = npub_of(&a_nsec).unwrap());
     let b = FipsNode::start(&b_nsec, &b_yaml, b_sink).expect("start b");
     let (a_sink, a_rx) = sink();
     let a = FipsNode::start(&a_nsec, A_YAML, a_sink).expect("A runs the tunnel's injected YAML");
@@ -145,7 +153,13 @@ fn radio_instance_carries_a_relayed_link_and_never_the_internet() {
     a.control("connect", params, Duration::from_secs(10)).expect("connect over udp/radio");
 
     assert!(reach(&a, &b, &b_rx, b"over-ble", Duration::from_secs(20)), "A's packet never came out of B over the radio relay");
-    assert!(reach(&b, &a, &a_rx, b"back", Duration::from_secs(10)), "B's reply never came back over the radio relay");
+    // B (Android, which lists A so A could open flows to it) answers A's
+    // flow; A's inbound filter lets the reply in.
+    assert!(reach_ports(&b, 9, &a, 40000, &a_rx, b"back", Duration::from_secs(10)), "B's reply never came back over the radio relay");
+    // But a new flow B opens to A is dropped: B is a Bluetooth neighbour, not
+    // in A's peers: (the inbound filter, rust/src/filter.rs).
+    assert!(!reach_ports(&b, 41000, &a, 22, &a_rx, b"knock", Duration::from_secs(3)), "a neighbour's new flow reached A's phone");
+    assert!(a.status().filtered_from_mesh > 0, "{:?}", a.status());
     assert!(from_a.load(std::sync::atomic::Ordering::Relaxed) > 0 && to_b.load(std::sync::atomic::Ordering::Relaxed) > 0);
 
     // The bridge's `linked` rule on the real engine: B is a peer whose

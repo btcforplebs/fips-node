@@ -96,6 +96,8 @@ What each way of linking does today, read from the code at `f7c4c24`.
 | **TCP, Ethernet, engine BLE** | Refused: "This app only uses UDP" (`ConfigRules.swift`) | Refused (`MacConfigRules.swift`) | — | — |
 | **`.fips` names** (DNS, not a link) | `http://<npub>.fips/` from any app while the tunnel is up (`rust/src/dns.rs`, tunnel `NEDNSSettings`) | Off in the starter | Advanced > Settings | Used on devices to learn a peer's key before dialing (12-09); Safari check still open |
 
+**Inbound filter and MSS clamp** (`rust/src/filter.rs`, `rust/src/lib.rs`, iOS and Mac tunnels alike): packets from the mesh reach the device only as replies to flows it opened, or from a node listed in `peers:`; pings and ICMPv6 errors about its own flows pass. Bluetooth and LAN neighbours are not in `peers:`, so they can answer the phone but not open new flows to it. TCP SYNs are clamped to MSS 1220 both ways (the engine clamps nothing on an app-owned TUN). Drops are counted as `filtered_from_mesh` in the status JSON. Ported from fips-android's `tun/firewall.rs` and `tun.rs`.
+
 Never on, on any platform: router port mapping (UPnP / NAT-PMP / PCP), damus
 or nos.lol relays, and a key inside the config.
 

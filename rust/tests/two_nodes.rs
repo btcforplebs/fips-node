@@ -36,8 +36,12 @@ fn dial(npub: &str, port: u16) -> String {
     )
 }
 
-/// An IPv6/UDP packet from `src` to `dst`, port 9, carrying `payload`.
+/// An IPv6/UDP packet from `src` to `dst`, port 40000 to 9, carrying `payload`.
 fn packet(src: Ipv6Addr, dst: Ipv6Addr, payload: &[u8]) -> Vec<u8> {
+    packet_ports(src, 40000, dst, 9, payload)
+}
+
+fn packet_ports(src: Ipv6Addr, sport: u16, dst: Ipv6Addr, dport: u16, payload: &[u8]) -> Vec<u8> {
     let udp_len = 8 + payload.len();
     let mut p = vec![0u8; 40 + udp_len];
     p[0] = 0x60;
@@ -46,8 +50,8 @@ fn packet(src: Ipv6Addr, dst: Ipv6Addr, payload: &[u8]) -> Vec<u8> {
     p[7] = 64;
     p[8..24].copy_from_slice(&src.octets());
     p[24..40].copy_from_slice(&dst.octets());
-    p[40..42].copy_from_slice(&40000u16.to_be_bytes());
-    p[42..44].copy_from_slice(&9u16.to_be_bytes());
+    p[40..42].copy_from_slice(&sport.to_be_bytes());
+    p[42..44].copy_from_slice(&dport.to_be_bytes());
     p[44..46].copy_from_slice(&(udp_len as u16).to_be_bytes());
     p[48..].copy_from_slice(payload);
     p
@@ -60,9 +64,13 @@ fn sink() -> (fipsnode::PacketSink, Receiver<Vec<u8>>) {
 
 /// Send `payload` from `from` to `to` until `to_rx` shows it, or `within` passes.
 fn reach(from: &FipsNode, to: &FipsNode, to_rx: &Receiver<Vec<u8>>, payload: &[u8], within: Duration) -> bool {
+    reach_ports(from, 40000, to, 9, to_rx, payload, within)
+}
+
+fn reach_ports(from: &FipsNode, sport: u16, to: &FipsNode, dport: u16, to_rx: &Receiver<Vec<u8>>, payload: &[u8], within: Duration) -> bool {
     let end = Instant::now() + within;
     while Instant::now() < end {
-        let _ = from.send_packet(&packet(from.address(), to.address(), payload));
+        let _ = from.send_packet(&packet_ports(from.address(), sport, to.address(), dport, payload));
         let poll_end = Instant::now() + Duration::from_millis(250);
         while let Some(left) = poll_end.checked_duration_since(Instant::now()) {
             match to_rx.recv_timeout(left) {
@@ -82,15 +90,67 @@ struct Pair {
     b_rx: Receiver<Vec<u8>>,
 }
 
-fn pair() -> Pair {
+/// A dials B. With `b_knows_a`, B lists A as a peer too, so A may open
+/// flows to B's phone (the inbound filter); without, A is a stranger to B.
+fn pair_with(b_knows_a: bool) -> Pair {
     let (a_nsec, b_nsec) = (generate_nsec(), generate_nsec());
     let (a_port, b_port) = (free_udp_port(), free_udp_port());
     let (b_sink, b_rx) = sink();
-    let b = FipsNode::start(&b_nsec, &yaml(b_port, "peers: []\n"), b_sink).expect("start b");
+    let b_peers = if b_knows_a { dial(&npub_of(&a_nsec).unwrap(), a_port) } else { "peers: []\n".into() };
+    let b = FipsNode::start(&b_nsec, &yaml(b_port, &b_peers), b_sink).expect("start b");
     let (a_sink, a_rx) = sink();
     let a = FipsNode::start(&a_nsec, &yaml(a_port, &dial(&npub_of(&b_nsec).unwrap(), b_port)), a_sink).expect("start a");
     assert_eq!(a.npub(), npub_of(&a_nsec).unwrap(), "node runs as the key it was given");
     Pair { a, a_rx, b, b_rx }
+}
+
+fn pair() -> Pair {
+    pair_with(true)
+}
+
+/// The inbound filter on real nodes: B never listed A, so A can't open a flow
+/// to B's phone; but once B's phone opens one to A, A's replies get in.
+#[test]
+fn a_stranger_cannot_open_a_flow_but_replies_to_ours_get_in() {
+    let Pair { a, a_rx, b, b_rx } = pair_with(false);
+    // B -> A first: A lists B, so it lands; this also proves the link is up.
+    assert!(reach_ports(&b, 5353, &a, 7000, &a_rx, b"hello", Duration::from_secs(20)), "B's packet never came out of A");
+    // A opens its own flow to B: dropped at B, and counted.
+    assert!(!reach_ports(&a, 41000, &b, 22, &b_rx, b"knock", Duration::from_secs(3)), "a stranger's new flow reached B's phone");
+    assert!(b.status().filtered_from_mesh > 0, "{:?}", b.status());
+    // A answers B's flow (ports swapped): let in.
+    assert!(reach_ports(&a, 7000, &b, 5353, &b_rx, b"reply", Duration::from_secs(10)), "the reply to B's flow was dropped");
+}
+
+/// MSS: a SYN with MSS 1460 sent by A's phone arrives at B's phone at 1220.
+#[test]
+fn a_syn_crosses_the_mesh_clamped_to_1220() {
+    let Pair { a, a_rx: _a_rx, b, b_rx } = pair();
+    assert!(reach(&a, &b, &b_rx, b"up", Duration::from_secs(20)), "link never came up");
+    let mut syn = vec![0u8; 64];
+    syn[0] = 0x60;
+    syn[4..6].copy_from_slice(&24u16.to_be_bytes());
+    syn[6] = 6;
+    syn[7] = 64;
+    syn[8..24].copy_from_slice(&a.address().octets());
+    syn[24..40].copy_from_slice(&b.address().octets());
+    syn[40..42].copy_from_slice(&40001u16.to_be_bytes());
+    syn[42..44].copy_from_slice(&80u16.to_be_bytes());
+    syn[52] = 6 << 4;
+    syn[53] = 0x02;
+    syn[60..64].copy_from_slice(&[2, 4, 0x05, 0xb4]); // MSS 1460
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        let _ = a.send_packet(&syn);
+        if let Ok(p) = b_rx.recv_timeout(Duration::from_millis(300)) {
+            if p.len() >= 64 && p[6] == 6 && p[42..44] == 80u16.to_be_bytes() {
+                assert_eq!(u16::from_be_bytes([p[62], p[63]]), fipsnode::MAX_MSS, "{p:?}");
+                assert_eq!(fipsnode::MAX_MSS, 1220);
+                return;
+            }
+        }
+    }
+    panic!("the SYN never came out of B");
 }
 
 #[test]
