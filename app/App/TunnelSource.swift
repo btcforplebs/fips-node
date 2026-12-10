@@ -1,15 +1,17 @@
 import Foundation
 import NetworkExtension
+import Network
 import FipsNodeStatus
 import FipsNodeSettings
 
 enum TunnelSourceError: LocalizedError {
-    case notConnected, timeout, permission, reply(String), stopped(String)
+    case notConnected, timeout, permission, noNetwork, reply(String), stopped(String)
     var errorDescription: String? {
         switch self {
         case .notConnected: return "The node isn't running."
         case .timeout: return "The node took too long to answer."
         case .permission: return "FIPS needs the VPN permission to run. Allow it in the prompt, or in Settings > VPN."
+        case .noNetwork: return "FIPS needs a network to start. Turn on Wi-Fi or Cellular Data, then turn FIPS on."
         case .reply(let s): return s
         case .stopped(let s): return s
         }
@@ -137,6 +139,9 @@ final class TunnelSource: StatusSource, FipsNodeEngine {
         try await m.loadFromPreferences()
         manager = m
         if m.connection.status != .connected {
+            // iOS/macOS refuse a VPN start with no network ("No network
+            // available") and never launch the extension: say so up front.
+            if await !Self.hasNetwork() { throw TunnelSourceError.noNetwork }
             try m.connection.startVPNTunnel()
         }
         try await wait(for: .connected, on: m)
@@ -154,18 +159,43 @@ final class TunnelSource: StatusSource, FipsNodeEngine {
     /// Waits for the VPN status (FipsNodeStart can take up to ~30 s).
     private func wait(for target: NEVPNStatus, on m: NETunnelProviderManager) async throws {
         var sawProgress = false
+        var polls = 0
         for _ in 0..<90 {
             let s = m.connection.status
             if s == target { return }
             if s == .connecting || s == .disconnecting || s == .reasserting { sawProgress = true }
-            if target == .connected, sawProgress, s == .disconnected || s == .invalid {
+            if target == .connected, sawProgress || polls >= 2, s == .disconnected || s == .invalid {
                 var why = "The node stopped while starting."
-                do { try await m.connection.fetchLastDisconnectError() } catch { why = error.localizedDescription }
+                do { try await m.connection.fetchLastDisconnectError() } catch {
+                    if Self.isNoNetwork(error) { throw TunnelSourceError.noNetwork }
+                    why = error.localizedDescription
+                }
                 throw TunnelSourceError.stopped(why)
             }
+            polls += 1
             try await Task.sleep(for: .milliseconds(500))
         }
         throw TunnelSourceError.timeout
+    }
+
+    /// The system's "VPN stopped because there was no network" error.
+    nonisolated static func isNoNetwork(_ error: Error) -> Bool {
+        let e = error as NSError
+        return e.domain == NEVPNConnectionErrorDomain && e.code == NEVPNConnectionError.noNetworkAvailable.rawValue
+    }
+
+    /// One look at the current path: false only when nothing is up at all.
+    nonisolated static func hasNetwork() async -> Bool {
+        await withCheckedContinuation { cont in
+            let monitor = NWPathMonitor()
+            let once = OnceFlag()
+            monitor.pathUpdateHandler = { path in
+                guard once.claim() else { return }
+                monitor.cancel()
+                cont.resume(returning: path.status != .unsatisfied)
+            }
+            monitor.start(queue: DispatchQueue(label: "fips.hasNetwork"))
+        }
     }
 
     /// A raw app message to the tunnel (Nearby's own `{"nearby":…}` envelope,
@@ -206,6 +236,13 @@ final class TunnelSource: StatusSource, FipsNodeEngine {
         }
         return data
     }
+}
+
+/// Resumes a continuation exactly once from a callback that may fire again.
+private final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
 }
 
 extension TunnelSource: ConfigTarget {
