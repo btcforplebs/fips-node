@@ -35,6 +35,31 @@ final class NearbyLANTests: XCTestCase {
         XCTAssertFalse(NearbyLAN.inboundMayBeLAN(v4: nil, isLinkLocalV6: false, interfaceName: "en0"), "a global IPv6")
     }
 
+    func testLanesGateInboundPaths() {
+        let lanOnly = NearbyLanes(awdl: false, lan: true)
+        XCTAssertTrue(lanOnly.allowsInbound(interfaceNames: ["en0"]))
+        XCTAssertFalse(lanOnly.allowsInbound(interfaceNames: ["awdl0"]), "AWDL is off")
+        XCTAssertFalse(lanOnly.allowsInbound(interfaceNames: ["en0", "pdp_ip0"]))
+        let awdlOnly = NearbyLanes(awdl: true, lan: false)
+        XCTAssertTrue(awdlOnly.allowsInbound(interfaceNames: ["awdl0"]))
+        XCTAssertFalse(awdlOnly.allowsInbound(interfaceNames: ["en0"]), "the LAN switch is off")
+        let off = NearbyLanes(awdl: false, lan: false)
+        XCTAssertFalse(off.any)
+        XCTAssertFalse(off.allowsInbound(interfaceNames: ["en0"]))
+        XCTAssertFalse(off.allowsInbound(interfaceNames: ["awdl0"]))
+        XCTAssertTrue(NearbyLanes(awdl: true, lan: true).allowsInbound(interfaceNames: ["en0"]))
+    }
+
+    func testLanesGateSightings() {
+        let lanOnly = NearbyLanes(awdl: false, lan: true)
+        XCTAssertTrue(lanOnly.allowsSighting(interfaceName: "en0"))
+        XCTAssertTrue(lanOnly.allowsSighting(interfaceName: "bridge100"))
+        XCTAssertFalse(lanOnly.allowsSighting(interfaceName: "awdl0"))
+        XCTAssertFalse(lanOnly.allowsSighting(interfaceName: "lo0"))
+        XCTAssertFalse(NearbyLanes(awdl: true, lan: false).allowsSighting(interfaceName: "en0"))
+        XCTAssertTrue(NearbyLanes(awdl: true, lan: false).allowsSighting(interfaceName: "awdl0"))
+    }
+
     func testAddressOnlyForANearbyIPv4() {
         XCTAssertEqual(NearbyLAN.address(.hostPort(host: "192.168.43.7", port: 47821)), "192.168.43.7:47821")
         XCTAssertNil(NearbyLAN.address(.hostPort(host: "8.8.8.8", port: 47821)))

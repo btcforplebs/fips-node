@@ -90,7 +90,7 @@ What each way of linking does today, read from the code at `f7c4c24`.
 | **Nostr rendezvous** (meet a peer through relays, then UDP hole-punch) | On, `configured_only`, nothing advertised, no local addresses shared; primal + btcforplebs relays only (`ConfigRules.swift`) | Off by rule (`MacConfigRules.swift`) | Advanced > Settings > Finding Peers | Not proven: upstream needs the other side's advert to start, and both sides advertise nothing by rule |
 | **Bluetooth LE L2CAP** (Myco wire, `app/Radio/`) | Out: dials Android (Myco / sits-android) and iPhones. Advertises the FIPS service + PSM; the node's `radio` UDP instance has `accept_connections: false` (`app/Shared/RadioTransportYAML.swift`, `app/Nearby/Sources/FipsNodeNearby/RadioTransport.swift`). Runs in the app, not the tunnel | No (the Mac engine links CoreBluetooth, but the rules allow UDP only) | Advanced > Bluetooth (off by default) | **Partly.** iPad → Moto (Myco) L2CAP link held 80 s+ past the 15 s confirm (12-09). No data traffic measured. Android → iPhone does not work yet |
 | **Find phones nearby: AWDL** (Apple peer-to-peer Wi-Fi, `app/Nearby/`) | Package is in the tunnel (`app/Tunnel/PacketTunnelProvider.swift`), but the app has **no switch** for it, so it stays off | No | Not exposed | Discovery works from the tunnel; **data never flows** in or out of a packet tunnel (12-09). Works from an app on screen (82/82) |
-| **Find phones nearby: hotspot / shared Wi-Fi** (Bonjour `_fips._udp`) | Same package, same missing switch | No | Not exposed | LAN link iPad → Mac seen in a throwaway build (12-08), not in the shipped app |
+| **LAN: same Wi-Fi / hotspot** (Bonjour `_fips._udp`, TXT `npub` + `v=1` + `scope=fips-overlay-v1`, the same advert as fips-android, Myco and upstream) | **On by default** (like fips-android). Runs in the tunnel; accepts scoped and scope-less adverts, refuses other scopes (`app/Nearby/NearbyAdvert.swift`) | No | Advanced > LAN | LAN link iPad → Mac seen in a throwaway build (12-08). With fips-android: not yet tried on devices |
 | **Bridge port** `127.0.0.1:4240` (another app on screen carries the hop, e.g. over Multipeer) | In from loopback only; ≤16 neighbours per run (`app/Nearby/Sources/FipsNodeNearby/BridgeControl.swift`) | No | Nothing to set; apps use it | A separate app relaying AWDL into the tunnel worked (~221 ms, ~50% loss on the radio, 12-09) |
 | **TCP, Ethernet, engine BLE** | Refused: "This app only uses UDP" (`ConfigRules.swift`) | Refused (`MacConfigRules.swift`) | — | — |
 | **`.fips` names** (DNS, not a link) | `http://<npub>.fips/` from any app while the tunnel is up (`rust/src/dns.rs`, tunnel `NEDNSSettings`) | Off in the starter | Advanced > Settings | Used on devices to learn a peer's key before dialing (12-09); Safari check still open |
@@ -126,7 +126,7 @@ The Mac app is dev-signed only; it has no TestFlight record.
   than one phone at once. The AWDL path is tied to an app on screen, at up to
   8 peers per Multipeer session.
 - **Traffic over BLE**: the link comes up; no data has been measured over it.
-- **Nearby switch**: not in the app (see the table).
+- **AWDL switch**: not in the app (see the table). The LAN lane has one (Advanced > LAN, on by default).
 - **Reach from outside the home**: the Mac can't be reached off the LAN; the
   droplet is the only middleman.
 

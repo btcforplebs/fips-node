@@ -168,6 +168,24 @@ final class TunnelSource: StatusSource, FipsNodeEngine {
         throw TunnelSourceError.timeout
     }
 
+    /// A raw app message to the tunnel (Nearby's own `{"nearby":…}` envelope,
+    /// which the tunnel answers before its TunnelRequest handler).
+    func sendRaw(_ msg: Data) async throws -> Data {
+        await loadIfNeeded()
+        guard let session = manager?.connection as? NETunnelProviderSession, session.status == .connected else {
+            throw TunnelSourceError.notConnected
+        }
+        return try await withCheckedThrowingContinuation { cont in
+            do {
+                try session.sendProviderMessage(msg) { reply in
+                    if let reply { cont.resume(returning: reply) } else { cont.resume(throwing: TunnelSourceError.timeout) }
+                }
+            } catch {
+                cont.resume(throwing: error)
+            }
+        }
+    }
+
     private func ask(_ req: TunnelRequest) async throws -> Data {
         await loadIfNeeded()
         guard let session = manager?.connection as? NETunnelProviderSession, session.status == .connected else {

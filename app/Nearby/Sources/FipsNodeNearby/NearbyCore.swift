@@ -53,12 +53,12 @@ final class NearbyCore {
 
     init(engine: NearbyEngine) { self.engine = engine }
 
-    func tick(enabled: Bool) {
-        q.async { self.step(enabled: enabled) }
+    func tick(lanes: NearbyLanes) {
+        q.async { self.step(lanes: lanes) }
     }
 
-    private func step(enabled: Bool) {
-        guard enabled else {
+    private func step(lanes: NearbyLanes) {
+        guard lanes.any else {
             teardown()
             publish?(.off, [])
             return
@@ -73,7 +73,7 @@ final class NearbyCore {
         // rebuild, so no flow keeps sending to the old one.
         let restarted = st.uptime_s.map { up in engineUptime.map { up < $0 } ?? false } ?? false
         engineUptime = st.uptime_s
-        if radio == nil || radio?.dead == true || ownNpub != npub || restarted {
+        if radio == nil || radio?.dead == true || ownNpub != npub || restarted || radio?.lanes != lanes {
             if radio?.dead == true { NearbyLog.line("radio failed, rebuilding") }
             teardown()
             guard let port = engine.udpPort() else {
@@ -81,7 +81,7 @@ final class NearbyCore {
                 return
             }
             engineUptime = st.uptime_s
-            startRadio(npub: npub, enginePort: port)
+            startRadio(npub: npub, enginePort: port, lanes: lanes)
         }
         let linked = Set(st.peers ?? [])
         let now = Date()
@@ -102,10 +102,10 @@ final class NearbyCore {
         publish?(.looking, sightings.keys.sorted().map { NearbyPeer(npub: $0, linked: linked.contains($0)) })
     }
 
-    private func startRadio(npub: String, enginePort: UInt16) {
+    private func startRadio(npub: String, enginePort: UInt16, lanes: NearbyLanes) {
         ownNpub = npub
         self.enginePort = enginePort
-        let r = NearbyRadio(ownNpub: npub, queue: q)
+        let r = NearbyRadio(ownNpub: npub, lanes: lanes, queue: q)
         r.onSightings = { [weak self] list in self?.sighted(list) }
         r.onInbound = { [weak self] c in self?.accept(c) }
         r.onState = { s in NearbyLog.line(s) }
@@ -239,8 +239,8 @@ final class NearbyCore {
             switch st {
             case .ready:
                 let names = c.currentPath?.availableInterfaces.map(\.name) ?? []
-                if !NearbyAdvert.pathIsAWDLOnly(interfaceNames: names) && !NearbyLAN.pathIsLANOnly(interfaceNames: names) {
-                    NearbyLog.line("refused a flow not on AWDL or a LAN only: \(names.joined(separator: ","))")
+                if !(self.radio?.lanes ?? NearbyLanes(awdl: false, lan: false)).allowsInbound(interfaceNames: names) {
+                    NearbyLog.line("refused a flow not on a lane that is on: \(names.joined(separator: ","))")
                     self.inFlows[key] = nil
                     relay.close()
                 }

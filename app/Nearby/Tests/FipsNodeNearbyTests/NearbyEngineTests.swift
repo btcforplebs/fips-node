@@ -93,6 +93,30 @@ final class NearbyWireTests: XCTestCase {
         XCTAssertNil(NearbyRequest.decode(Data(#"{"kind":"status"}"#.utf8)), "the tunnel's own requests pass through")
         XCTAssertNil(NearbyRequest.decode(Data(#"{"kind":"control","nearby":{}}"#.utf8)))
         XCTAssertNil(NearbyRequest.decode(Data("junk".utf8)))
+        XCTAssertEqual(NearbyRequest.decode(NearbyRequest(lan: false).encoded())?.nearby.lan, false)
+    }
+
+    /// The LAN lane is on until turned off (fips-android's default), and the
+    /// tunnel keeps the choice; AWDL stays off.
+    func testLANIsOnByDefaultAndKeepsTheChoice() throws {
+        let d = try XCTUnwrap(UserDefaults(suiteName: "nearby-lan-\(UUID())"))
+        let node = NearbyNode(statusJSON: { nil }, control: { _, _, _ in (-3, "") })
+        let s = NearbyService(node: node, defaults: d)
+        XCTAssertTrue(s.isLANEnabled)
+        XCTAssertTrue(s.status().lan)
+        XCTAssertFalse(s.isEnabled, "AWDL still off")
+        XCTAssertEqual(s.lanes, NearbyLanes(awdl: false, lan: true))
+        var got: Data?
+        XCTAssertTrue(s.handle(NearbyRequest(lan: false).encoded()) { got = $0 })
+        XCTAssertEqual(try JSONDecoder().decode(NearbyReply.self, from: XCTUnwrap(got)).lan, false)
+        XCTAssertFalse(NearbyService(node: node, defaults: d).isLANEnabled, "kept across tunnel restarts")
+        XCTAssertFalse(NearbyService(node: node, defaults: d).lanes.any)
+    }
+
+    func testAReplyFromAnOlderTunnelHasNoLAN() throws {
+        let r = try JSONDecoder().decode(NearbyReply.self, from: Data(#"{"enabled":true,"state":"looking","peers":[]}"#.utf8))
+        XCTAssertFalse(r.lan)
+        XCTAssertTrue(r.enabled)
     }
 
     func testServiceIsOffByDefaultAndKeepsTheChoice() throws {
@@ -116,6 +140,7 @@ final class NearbyWireTests: XCTestCase {
         XCTAssertEqual(NearbyReply(enabled: true, state: .looking, peers: []).statusLine, "Looking for phones nearby…")
         XCTAssertEqual(NearbyReply(enabled: true, state: .looking, peers: [p(false)]).statusLine, "1 phone nearby, linking…")
         XCTAssertEqual(NearbyReply(enabled: true, state: .looking, peers: [p(true), p(false)]).statusLine, "2 phones nearby, 1 linked")
+        XCTAssertEqual(NearbyReply(enabled: false, lan: true, state: .looking, peers: []).statusLine, "Looking for phones nearby…", "LAN alone")
     }
 }
 
@@ -143,5 +168,29 @@ final class NearbyModelTests: XCTestCase {
         await m.pollOnceForTest()
         XCTAssertTrue(tunnelOn)
         XCTAssertNil(m.pendingSet(), "agreed: polls only read now")
+    }
+
+    /// The LAN switch: on with no choice made, and a flip lost while the
+    /// tunnel restarted is resent until the tunnel agrees.
+    func testLANDefaultsOnAndALostFlipIsResent() async throws {
+        let d = try XCTUnwrap(UserDefaults(suiteName: "nearby-model-lan-\(UUID())"))
+        var tunnelLAN = true
+        var up = false
+        let m = NearbyModel(defaults: d) { data in
+            let req = try JSONDecoder().decode(NearbyRequest.self, from: data)
+            guard up else { throw URLError(.notConnectedToInternet) }
+            if let s = req.nearby.lan { tunnelLAN = s }
+            return try JSONEncoder().encode(NearbyReply(enabled: false, lan: tunnelLAN, state: .looking, peers: []))
+        }
+        XCTAssertTrue(m.lan, "on by default")
+        m.setLAN(false)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(tunnelLAN, "the flip hit a restarting tunnel")
+        up = true
+        XCTAssertEqual(m.pendingLAN(), false)
+        await m.pollOnceForTest()
+        XCTAssertFalse(tunnelLAN)
+        XCTAssertNil(m.pendingLAN())
+        XCTAssertFalse(m.lan)
     }
 }

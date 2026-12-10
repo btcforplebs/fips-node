@@ -1,6 +1,29 @@
 import Foundation
 import Network
 
+/// Which nearby lanes are on: AWDL (Apple peer-to-peer Wi-Fi, still no app
+/// switch, off by default) and the LAN (same Wi-Fi or hotspot, its own switch,
+/// on by default like fips-android). Pure, so the gating is testable.
+struct NearbyLanes: Equatable {
+    var awdl: Bool
+    var lan: Bool
+
+    var any: Bool { awdl || lan }
+
+    /// An inbound flow's ready path is acceptable: all AWDL with AWDL on, or
+    /// all LAN with the LAN on.
+    func allowsInbound(interfaceNames: [String]) -> Bool {
+        (awdl && NearbyAdvert.pathIsAWDLOnly(interfaceNames: interfaceNames))
+            || (lan && NearbyLAN.pathIsLANOnly(interfaceNames: interfaceNames))
+    }
+
+    /// A sighting's interface counts for these lanes.
+    func allowsSighting(interfaceName: String) -> Bool {
+        if NearbyAdvert.isPeerToPeer(interfaceNames: [interfaceName]) { return awdl }
+        return lan && NearbyLAN.isLAN(interfaceName: interfaceName)
+    }
+}
+
 /// Nearby over a hotspot or shared Wi-Fi, for devices with no AWDL (an
 /// Android phone's hotspot, Tara's Wi-Fi Direct/NSD twin). Same advert
 /// (`_fips._udp`, TXT npub + v), same smaller-npub-dials rule. The engine's

@@ -17,10 +17,28 @@ public final class NearbyModel {
     public init(defaults: UserDefaults = .standard, send: @escaping (Data) async throws -> Data) {
         self.defaults = defaults
         self.send = send
-        reply = NearbyReply(enabled: defaults.bool(forKey: NearbyService.enabledKey), state: .off, peers: [])
+        reply = NearbyReply(enabled: defaults.bool(forKey: NearbyService.enabledKey),
+                            lan: NearbyService.lanEnabled(defaults), state: .off, peers: [])
     }
 
     public var enabled: Bool { reply.enabled }
+    public var lan: Bool { reply.lan }
+
+    /// The LAN lane's switch. Turning it on asks for Local Network in the app
+    /// (the tunnel can't show the prompt).
+    public func setLAN(_ on: Bool) {
+        defaults.set(on, forKey: NearbyService.lanKey)
+        reply.lan = on
+        if on { NearbyPermission.ask() }
+        Task { await ask(NearbyRequest(lan: on)) }
+    }
+
+    /// With the LAN on by default, the Local Network prompt has to come from
+    /// the app once, or the tunnel's browse is refused without a word. Call at
+    /// launch.
+    public func askPermissionIfLANOn() {
+        if NearbyService.lanEnabled(defaults) { NearbyPermission.ask() }
+    }
 
     public func setEnabled(_ on: Bool) {
         defaults.set(on, forKey: NearbyService.enabledKey)
@@ -34,11 +52,14 @@ public final class NearbyModel {
         guard poll == nil else { return }
         poll = Task { [weak self] in
             // Tell a tunnel that started before the app's choice reached it.
-            if let self { await self.ask(NearbyRequest(set: self.defaults.bool(forKey: NearbyService.enabledKey))) }
+            if let self {
+                await self.ask(NearbyRequest(set: self.defaults.bool(forKey: NearbyService.enabledKey),
+                                             lan: NearbyService.lanEnabled(self.defaults)))
+            }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 guard let self else { return }
-                await self.ask(NearbyRequest(set: self.pendingSet()))
+                await self.ask(NearbyRequest(set: self.pendingSet(), lan: self.pendingLAN()))
             }
         }
     }
@@ -54,17 +75,27 @@ public final class NearbyModel {
     }
     @ObservationIgnored private var lastTunnelEnabled: Bool?
 
-    func pollOnceForTest() async { await ask(NearbyRequest(set: pendingSet())) }
+    /// The same for the LAN switch.
+    func pendingLAN() -> Bool? {
+        let want = NearbyService.lanEnabled(defaults)
+        return lastTunnelLAN == want ? nil : want
+    }
+    @ObservationIgnored private var lastTunnelLAN: Bool?
+
+    func pollOnceForTest() async { await ask(NearbyRequest(set: pendingSet(), lan: pendingLAN())) }
 
     private func ask(_ req: NearbyRequest) async {
         guard let data = try? await send(req.encoded()),
               let r = try? JSONDecoder().decode(NearbyReply.self, from: data) else {
             // Tunnel off: keep the app's choice, nothing is looking.
-            reply = NearbyReply(enabled: defaults.bool(forKey: NearbyService.enabledKey), state: .waitingForNode, peers: [])
+            reply = NearbyReply(enabled: defaults.bool(forKey: NearbyService.enabledKey),
+                                lan: NearbyService.lanEnabled(defaults), state: .waitingForNode, peers: [])
             lastTunnelEnabled = nil
+            lastTunnelLAN = nil
             return
         }
         lastTunnelEnabled = r.enabled
+        lastTunnelLAN = r.lan
         reply = r
     }
 }
@@ -87,6 +118,32 @@ public struct NearbySwitch: View {
                     .font(.footnote.weight(.medium))
                     .contentTransition(.opacity)
                     .animation(.default, value: s)
+            }
+        }
+        .onAppear { model.startPolling() }
+        .onDisappear { model.stopPolling() }
+    }
+}
+
+/// The LAN lane's switch, for Advanced (fips-android's "LAN" lane): on by
+/// default, finds FIPS devices on the same Wi-Fi or hotspot by Bonjour.
+public struct NearbyLANSwitch: View {
+    @Bindable var model: NearbyModel
+    public init(model: NearbyModel) { self.model = model }
+
+    public var body: some View {
+        Section {
+            Toggle(isOn: Binding(get: { model.lan }, set: { model.setLAN($0) })) {
+                Label("LAN", systemImage: "wifi")
+            }
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Links this node to FIPS devices on the same Wi-Fi or hotspot, found by Bonjour (`_fips._udp`): Android phones running FIPS, Myco or fips2go, Macs, and iPhones with this on. " + NearbyReply.caption)
+                if let s = model.reply.statusLine {
+                    Text(s).fontWeight(.medium)
+                        .contentTransition(.opacity)
+                        .animation(.default, value: s)
+                }
             }
         }
         .onAppear { model.startPolling() }

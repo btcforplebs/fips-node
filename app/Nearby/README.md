@@ -1,13 +1,17 @@
 # FipsNodeNearby: Find phones nearby
 
-Off by default. When on, the node links straight to FIPS devices in Wi-Fi
+Two lanes. **LAN** (same Wi-Fi or hotspot): on by default, like
+fips-android, with its own switch (Advanced > LAN). **AWDL**: off by
+default, no app switch yet. The advert is fips-android's / upstream's:
+TXT `npub` + `v=1` + `scope=fips-overlay-v1`; adverts with that scope or none
+are accepted, any other scope is skipped. When on, the node links straight to FIPS devices in Wi-Fi
 range with no internet: over Apple peer-to-peer Wi-Fi (AWDL, iPhone/iPad/Mac)
 or a hotspot / shared Wi-Fi (Android). Ported from Nostr Vault's NearbyLink
 (haven #3315 f5dbc6783, hotspot #3321 c1ec25faa), and it speaks the same
 advert, so it also finds Nostr Vault phones on iOS and Android.
 
 - The advert goes out on the local link only: Bonjour `_fips._udp`, TXT
-  `npub` (the MESH npub, never an account key) + `v=1`, random `fn-xxxxxxxx`
+  `npub` (the MESH npub, never an account key) + `v=1` + `scope=fips-overlay-v1`, random `fn-xxxxxxxx`
   service name. No IP, port or device name. Nothing goes to relays.
 - The engine's UDP socket can't reach `awdl0`, so each AWDL peer gets a
   loopback relay `127.0.0.1:<port>`, and the node is told the peer is there.

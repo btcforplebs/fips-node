@@ -8,8 +8,16 @@ final class NearbyAdvertTests: XCTestCase {
     let a = "npub1" + String(repeating: "q", count: 58)
     let b = "npub1" + String(repeating: "p", count: 58)
 
-    func testAdvertCarriesOnlyTheMeshNpubAndVersion() {
-        XCTAssertEqual(NearbyAdvert.txt(meshNpub: a), ["npub": a, "v": "1"])
+    /// The same TXT as fips-android (`LanDiscovery.kt`) and upstream fips
+    /// (src/mdns): upstream nodes drop an advert with no scope.
+    func testAdvertCarriesTheMeshNpubVersionAndScope() {
+        XCTAssertEqual(NearbyAdvert.txt(meshNpub: a), ["npub": a, "v": "1", "scope": "fips-overlay-v1"])
+        XCTAssertEqual(NearbyAdvert.serviceType, "_fips._udp")
+    }
+
+    /// Our own advert passes our own parser (a second FIPS Node build).
+    func testOwnAdvertShapeIsAccepted() {
+        XCTAssertEqual(NearbyAdvert.peerNpub(txt: NearbyAdvert.txt(meshNpub: b), ownNpub: a), b)
     }
 
     func testPeerNpubRefusesOwnMissingAndMalformed() {
@@ -21,12 +29,15 @@ final class NearbyAdvertTests: XCTestCase {
         XCTAssertNil(NearbyAdvert.peerNpub(txt: ["npub": "npub1" + String(repeating: "b", count: 58)], ownNpub: a), "b is not bech32")
     }
 
-    /// Myco and upstream FIPS LAN discovery share `_fips._udp` (TXT
-    /// `scope=fips-overlay-v1`); on the Moto NV linked to Myco on the same
-    /// phone before Android filtered them. Only `v=1` with no `scope` counts.
-    func testMycoAndUpstreamAdvertsAreSkipped() {
-        XCTAssertNil(NearbyAdvert.peerNpub(txt: ["npub": b, "scope": "fips-overlay-v1"], ownNpub: a))
-        XCTAssertNil(NearbyAdvert.peerNpub(txt: ["npub": b, "v": "1", "scope": "fips-overlay-v1"], ownNpub: a))
+    /// fips-android, Myco, fips2go and upstream LAN discovery advertise
+    /// `v=1` + `scope=fips-overlay-v1`: they are FIPS devices to link to
+    /// (Logen 263f4913). Nostr Vault's scope-less advert still counts. Any
+    /// other scope is another overlay, skipped as upstream skips it.
+    func testAndroidAndUpstreamAdvertsAreAccepted() {
+        XCTAssertEqual(NearbyAdvert.peerNpub(txt: ["npub": b, "v": "1", "scope": "fips-overlay-v1"], ownNpub: a), b, "fips-android's TXT")
+        XCTAssertNil(NearbyAdvert.peerNpub(txt: ["npub": b, "scope": "fips-overlay-v1"], ownNpub: a), "no v")
+        XCTAssertNil(NearbyAdvert.peerNpub(txt: ["npub": b, "v": "1", "scope": "some-other-overlay"], ownNpub: a), "another scope")
+        XCTAssertNil(NearbyAdvert.peerNpub(txt: ["npub": b, "v": "1", "scope": ""], ownNpub: a), "an empty scope is not ours")
         XCTAssertNil(NearbyAdvert.peerNpub(txt: ["npub": b], ownNpub: a), "no v")
         XCTAssertNil(NearbyAdvert.peerNpub(txt: ["npub": b, "v": "2"], ownNpub: a), "another version")
         XCTAssertEqual(NearbyAdvert.peerNpub(txt: ["npub": b, "v": "1"], ownNpub: a), b)

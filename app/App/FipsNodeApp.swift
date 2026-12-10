@@ -3,6 +3,7 @@ import FipsNode
 import FipsNodeStatus
 import FipsNodeSettings
 import FipsNodeKeys
+import FipsNodeNearby
 
 @main
 struct FipsNodeApp: App {
@@ -46,6 +47,9 @@ final class AppModel {
     let keyStore = NodeKeyStore(accessGroup: FipsNodeShared.keyAccessGroup)
     /// Bluetooth lane (app/Radio), off until its switch (Advanced > Bluetooth).
     let bluetooth = BluetoothModel()
+    /// LAN lane (app/Nearby, runs in the tunnel): on by default, like
+    /// fips-android. Its switch is Advanced > LAN.
+    @ObservationIgnored private(set) var nearby: NearbyModel!
     @ObservationIgnored private(set) var source: TunnelSource!
     @ObservationIgnored private var pushTask: Task<Void, Never>?
 
@@ -56,6 +60,11 @@ final class AppModel {
         savedYAML = start
         configProblem = ConfigRules.problem(start)
         source = TunnelSource(yaml: { [weak self] in self?.savedYAML ?? NodeConfig.starterYAML })
+        nearby = NearbyModel(send: { [source] msg in
+            guard let source else { throw TunnelSourceError.notConnected }
+            return try await source.sendRaw(msg)
+        })
+        nearby.askPermissionIfLANOn()
         ensureKey()
         // "Help route for others" writes its flag and the YAML; whichever
         // lands second, check again so the pair is judged together.
@@ -159,6 +168,14 @@ struct AdvancedTabs: View {
             }
             .tabItem { Label("Key", systemImage: "key") }
             .tag("key")
+            NavigationStack {
+                List { NearbyLANSwitch(model: app.nearby) }
+                    .scrollContentBackground(.hidden)
+                    .background(FipsNodeTheme.page)
+                    .navigationTitle("LAN")
+            }
+            .tabItem { Label("LAN", systemImage: "wifi") }
+            .tag("lan")
             BluetoothView(model: app.bluetooth)
                 .tabItem { Label("Bluetooth", systemImage: "antenna.radiowaves.left.and.right") }
                 .tag("bluetooth")

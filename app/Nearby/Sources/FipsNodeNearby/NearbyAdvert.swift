@@ -3,13 +3,18 @@ import Foundation
 /// What a nearby device (AWDL, or a shared Wi-Fi) says about itself, and the
 /// rules for who opens the link. Pure: no radio here (NearbyRadio carries it).
 ///
-/// The advert is the standard FIPS one: Bonjour `_fips._udp`, TXT `npub` (the
-/// MESH key, never the account key) and `v`. Nothing else: no device name,
-/// IP or port. The service name is random per run.
+/// The advert is the standard FIPS one, the same as fips-android, Myco and
+/// upstream LAN discovery: Bonjour `_fips._udp`, TXT `npub` (the MESH key,
+/// never the account key), `v` and `scope=fips-overlay-v1`. Nothing else: no
+/// device name, IP or port. The service name is random per run.
 enum NearbyAdvert {
     static let serviceType = "_fips._udp"
     static let domain = "local."
     static let version = "1"
+    /// The discovery scope upstream FIPS nodes put in their LAN TXT, and drop
+    /// adverts without (`fips` src/mdns `check_advert`). fips-android and
+    /// Myco send it too.
+    static let scope = "fips-overlay-v1"
 
     /// At most this many flows we open, and separately this many the other
     /// side opens, so strangers filling one cap never block the other.
@@ -37,16 +42,16 @@ enum NearbyAdvert {
 
     /// The only TXT keys sent.
     static func txt(meshNpub: String) -> [String: String] {
-        ["npub": meshNpub, "v": version]
+        ["npub": meshNpub, "v": version, "scope": scope]
     }
 
     /// The peer's mesh npub from its TXT, or nil when the record is not a
     /// FIPS one we can use (no npub, a malformed one, or our own).
-    /// Only Nostr Vault adverts count: `v` must be ours, and a `scope` key
-    /// marks Myco / upstream FIPS LAN discovery (`scope=fips-overlay-v1`),
-    /// which share `_fips._udp` and are skipped (Android does the same).
+    /// `v` must be ours. The scope is `fips-overlay-v1` (fips-android, Myco,
+    /// upstream) or absent (Nostr Vault, older FIPS Node builds); any other
+    /// scope is another overlay and is skipped, as upstream does.
     static func peerNpub(txt: [String: String], ownNpub: String) -> String? {
-        guard txt["v"] == version, txt["scope"] == nil,
+        guard txt["v"] == version, txt["scope"] == nil || txt["scope"] == scope,
               let npub = txt["npub"]?.trimmingCharacters(in: .whitespaces),
               isNpub(npub), npub != ownNpub else { return nil }
         return npub

@@ -53,6 +53,7 @@ final class NearbyRadio {
 
     let queue: DispatchQueue
     private let ownNpub: String
+    let lanes: NearbyLanes
     private var listener: NWListener?
     private var browser: NWBrowser?
     private var stopped = false
@@ -60,14 +61,17 @@ final class NearbyRadio {
     /// suspended). NearbyLink rebuilds the radio on its next tick.
     private(set) var dead = false
 
-    init(ownNpub: String, queue: DispatchQueue) {
+    init(ownNpub: String, lanes: NearbyLanes, queue: DispatchQueue) {
         self.ownNpub = ownNpub
+        self.lanes = lanes
         self.queue = queue
     }
 
-    static func parameters(interface: NWInterface? = nil) -> NWParameters {
+    /// `peerToPeer` false (the LAN lane alone) keeps the advert, browse and
+    /// listener off AWDL.
+    static func parameters(interface: NWInterface? = nil, peerToPeer: Bool = true) -> NWParameters {
         let p = NWParameters.udp
-        p.includePeerToPeer = true
+        p.includePeerToPeer = peerToPeer
         // Outbound flows are pinned to the AWDL interface the peer was seen
         // on, so a peer on the same Wi-Fi is never dialed over en0.
         if let interface { p.requiredInterface = interface }
@@ -81,7 +85,7 @@ final class NearbyRadio {
 
     func start() {
         do {
-            let l = try NWListener(using: Self.parameters())
+            let l = try NWListener(using: Self.parameters(peerToPeer: lanes.awdl))
             var txt = NWTXTRecord()
             for (k, v) in NearbyAdvert.txt(meshNpub: ownNpub) { txt[k] = v }
             l.service = NWListener.Service(
@@ -100,7 +104,7 @@ final class NearbyRadio {
             report("listener", "failed: \(error)", failed: true)
         }
         let b = NWBrowser(for: .bonjourWithTXTRecord(type: NearbyAdvert.serviceType, domain: NearbyAdvert.domain),
-                          using: Self.parameters())
+                          using: Self.parameters(peerToPeer: lanes.awdl))
         b.stateUpdateHandler = { [weak self] st in
             switch st {
             case .failed, .cancelled: self?.report("browser", "\(st)", failed: true)
@@ -109,7 +113,7 @@ final class NearbyRadio {
         }
         b.browseResultsChangedHandler = { [weak self] results, _ in
             guard let self else { return }
-            self.onSightings?(Self.sightings(results, ownNpub: self.ownNpub))
+            self.onSightings?(Self.sightings(results, ownNpub: self.ownNpub, lanes: self.lanes))
         }
         b.start(queue: queue)
         browser = b
@@ -127,7 +131,7 @@ final class NearbyRadio {
     /// (NearbyAdvert.isPeerToPeer), in a stable order. A device seen only on
     /// a hotspot/LAN interface gets LAN routes instead (NearbyLAN); loopback
     /// and anything else is ignored.
-    static func sightings(_ results: Set<NWBrowser.Result>, ownNpub: String) -> [NearbySighting] {
+    static func sightings(_ results: Set<NWBrowser.Result>, ownNpub: String, lanes: NearbyLanes) -> [NearbySighting] {
         var awdl: [String: [NearbySighting.Route]] = [:]
         var lan: [String: [NearbySighting.Route]] = [:]
         for r in results {
@@ -135,9 +139,9 @@ final class NearbyRadio {
             guard !r.interfaces.contains(where: { $0.type == .loopback || $0.name.hasPrefix("lo") }),
                   case let .bonjour(record) = r.metadata,
                   let npub = NearbyAdvert.peerNpub(txt: record.dictionary, ownNpub: ownNpub) else { continue }
-            if let i = r.interfaces.first(where: { NearbyAdvert.isPeerToPeer(interfaceNames: [$0.name]) }) {
+            if lanes.awdl, let i = r.interfaces.first(where: { NearbyAdvert.isPeerToPeer(interfaceNames: [$0.name]) }) {
                 awdl[npub, default: []].append(.init(endpoint: r.endpoint, interface: i))
-            } else if let i = r.interfaces.first(where: { NearbyLAN.isLAN(interfaceName: $0.name) }) {
+            } else if lanes.lan, let i = r.interfaces.first(where: { NearbyLAN.isLAN(interfaceName: $0.name) }) {
                 lan[npub, default: []].append(.init(endpoint: r.endpoint, interface: i))
             }
         }
