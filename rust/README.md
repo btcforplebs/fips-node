@@ -125,8 +125,8 @@ this README names a different commit.
 | `master-embedded-control-pr` | #222 | `Node::enable_embedded_control()`: an in-process control handle | An extension cannot bind the control socket; `show_*` and `connect` go through this |
 | `master-macos-test-imports` | #223 | Gates two Linux-only test imports | `cargo clippy --all-targets -D warnings` fails on any Mac without it |
 
-Each branch sits directly on upstream master; none needs another. The PRs
-are drafts until Logen says otherwise.
+Each branch sits directly on upstream master; none needs another. #222 and #223
+are ready for review (Logen, 12-09); #221 stays a draft until he says otherwise.
 
 To follow upstream master (daily): in a btcforplebs/fips checkout, rebase
 each branch above on the new upstream master and force-push it, then rebuild
