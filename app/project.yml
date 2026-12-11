@@ -69,6 +69,10 @@ targets:
       path: App/Info.plist
       properties:
         NSBonjourServices: [_fips._udp]
+        # fipsnode://trust?npub=…&name=…&from=… opens the confirm sheet (TrustLink.swift).
+        CFBundleURLTypes:
+          - CFBundleURLName: com.havenapp.fipsnode.trust
+            CFBundleURLSchemes: [fipsnode]
         # Bluetooth lane: keep scanning/dialing (and a link's bytes) while
         # the app is in the background. Advertising goes to the overflow area
         # there, so only our own dialing works in the background.

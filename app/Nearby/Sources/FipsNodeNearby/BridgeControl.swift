@@ -184,18 +184,25 @@ public final class BridgeControlService: @unchecked Sendable {
     private var snapshotCache = NodeInfoCache()
     private var snapshot = BridgeSnapshot.stopped
     private var snapshotWaiters: [(to: sockaddr_in, req: BridgeControl.Request)] = []
+    /// Only the client contract (`status`, `resolve`): `hello`, `dial` and
+    /// `linked` get no reply, as an unknown op would. The Mac tunnel opens
+    /// the bridge this way: it carries no radio hop, so nothing on the Mac
+    /// may make its node dial.
+    private let contractOnly: Bool
 
-    public convenience init(node: NearbyNode, port: UInt16 = BridgeControl.port) {
-        self.init(engine: FipsNodeEngine(node: node), port: port) {
+    public convenience init(node: NearbyNode, port: UInt16 = BridgeControl.port, contractOnly: Bool = false) {
+        self.init(engine: FipsNodeEngine(node: node), port: port, contractOnly: contractOnly) {
             let status = node.statusJSON()
             let running = status.flatMap { FipsNodeEngine.parseStatus($0) }?.running ?? false
             return BridgeSnapshot.make(status: status, peers: running ? node.control("show_peers", nil, 2000) : nil)
         }
     }
 
-    init(engine: NearbyEngine, port: UInt16 = BridgeControl.port, snapshot: @escaping () -> BridgeSnapshot = { .stopped }) {
+    init(engine: NearbyEngine, port: UInt16 = BridgeControl.port, contractOnly: Bool = false,
+         snapshot: @escaping () -> BridgeSnapshot = { .stopped }) {
         self.engine = engine
         self.port = port
+        self.contractOnly = contractOnly
         self.readSnapshot = snapshot
     }
 
@@ -244,6 +251,12 @@ public final class BridgeControlService: @unchecked Sendable {
 
     /// On `queue`.
     private func handle(_ req: BridgeControl.Request, from: sockaddr_in) {
+        if contractOnly {
+            switch req {
+            case .status, .resolve, .badName: break
+            case .hello, .dial, .dialRadio, .linked: return
+            }
+        }
         switch req {
         case .hello:
             let now = Date()

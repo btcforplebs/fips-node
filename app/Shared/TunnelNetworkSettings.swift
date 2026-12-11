@@ -10,7 +10,8 @@ enum TunnelNetworkSettings {
     /// onto the interface. The engine clamps TCP MSS for the smaller path.
     static let mtu = 1280
 
-    /// `dns`: the iOS tunnel answers .fips names; the Mac tunnel does not (yet).
+    /// `dns`: answer .fips names in the tunnel (iOS and Mac). Only when the
+    /// node serves them (`dns_server` in its status, absent with `dns.enabled: false`).
     static func make(status st: [String: Any], dns: Bool) -> NEPacketTunnelNetworkSettings {
         let address = st["address"] as? String ?? "fd00::1"
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")

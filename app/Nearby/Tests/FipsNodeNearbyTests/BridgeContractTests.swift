@@ -121,11 +121,11 @@ final class BridgeSnapshotTests: XCTestCase {
 /// The real socket service on a spare port, with the shipped client.
 final class BridgeContractServiceTests: XCTestCase {
     final class Calls: @unchecked Sendable {
-        var statusReads = 0; var showPeers = 0
+        var statusReads = 0; var showPeers = 0; var connects = 0
         let lock = NSLock()
     }
 
-    func makeService(port: UInt16, calls: Calls, running: Bool = true) -> BridgeControlService {
+    func makeService(port: UInt16, calls: Calls, running: Bool = true, contractOnly: Bool = false) -> BridgeControlService {
         let node = NearbyNode(
             statusJSON: {
                 calls.lock.withLock { calls.statusReads += 1 }
@@ -137,10 +137,32 @@ final class BridgeContractServiceTests: XCTestCase {
                     calls.lock.withLock { calls.showPeers += 1 }
                     return (0, #"{"peers":[{"npub":"\#(peer)","connectivity":"direct"}]}"#)
                 case "show_transports": return (0, #"{"transports":[{"type":"udp","local_addr":"0.0.0.0:61234"}]}"#)
+                case "connect": calls.lock.withLock { calls.connects += 1 }; return (0, "{}")
                 default: return (-1, "")
                 }
             })
-        return BridgeControlService(node: node, port: port)
+        return BridgeControlService(node: node, port: port, contractOnly: contractOnly)
+    }
+
+    /// The Mac tunnel's bridge: status and resolve answer, and nothing on
+    /// the Mac can make its node dial (hello, dial and linked get no reply).
+    func testContractOnlyAnswersStatusAndResolveAndNothingElse() throws {
+        let calls = Calls()
+        let svc = makeService(port: 44249, calls: calls, contractOnly: true)
+        svc.start(); defer { svc.stop() }
+        Thread.sleep(forTimeInterval: 0.2)
+        let client = BridgeClient(port: 44249, timeout: 0.5)
+
+        XCTAssertEqual(try client.status().npub, own)
+        XCTAssertEqual(try client.resolve(generator).addr, "fd13:2f39:a98c:31ba:addb:a652:5f5d:43f2")
+        XCTAssertThrowsError(try client.resolve("example.com")) { XCTAssertEqual($0 as? BridgeClient.Failure, .badName) }
+        for ask in [#"{"v":1,"op":"hello"}"#,
+                    #"{"v":1,"op":"dial","npub":"\#(peer)","port":42407}"#,
+                    #"{"v":1,"op":"dial","lane":"radio","npub":"\#(peer)","port":42407}"#,
+                    #"{"v":1,"op":"linked","npub":"\#(peer)","port":42407}"#] {
+            XCTAssertThrowsError(try client.ask(ask), ask) { XCTAssertEqual($0 as? BridgeClient.Failure, .noReply) }
+        }
+        calls.lock.withLock { XCTAssertEqual(calls.connects, 0, "never dials") }
     }
 
     func testClientStatusAndResolve() throws {

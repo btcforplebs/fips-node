@@ -15,7 +15,7 @@ final class MacTunnelMTUTests: XCTestCase {
         XCTAssertEqual(s.mtu?.intValue, 1280)
     }
 
-    func testMacTunnelSetsNoDNS() {
+    func testDNSOffSetsNoResolver() {
         let s = TunnelNetworkSettings.make(status: ["address": "fd62::1", "mtu": 1203, "dns_server": "fd00::53"], dns: false)
         XCTAssertEqual(s.ipv6Settings?.addresses, ["fd62::1"])
         XCTAssertNil(s.dnsSettings)

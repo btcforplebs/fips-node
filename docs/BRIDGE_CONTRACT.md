@@ -13,8 +13,12 @@ Source: `app/Nearby/Sources/FipsNodeNearby/BridgeControl.swift`
 
 ## Transport
 
-- UDP to `127.0.0.1:4240`. The packet tunnel opens the socket once the node
-  is up and closes it when the tunnel stops. Only loopback senders are answered.
+- UDP to `127.0.0.1:4240`, on iPhone, iPad and Mac. The packet tunnel opens
+  the socket once the node is up and closes it when the tunnel stops. Only
+  loopback senders are answered.
+- The Mac answers `status` and `resolve` only. `hello`, `dial` and `linked`
+  (the radio-hop ops) get no reply there, so no app on a Mac can make its
+  node dial anything (`BridgeControlService(contractOnly: true)`).
 - One JSON object per datagram, at most 512 bytes. Every request carries
   `"v":1`. Anything without `v: 1`, or with an unknown `op`, gets **no reply**.
 - One request, one reply. Replies are at most 8192 bytes (macOS caps a
@@ -89,6 +93,49 @@ Node stopped (tunnel up, node not running yet): `{"v":1,"op":"status","ok":"stat
 
 Bad name: `{"v":1,"op":"resolve","error":"invalid_input","message":"not a <npub>.fips name"}`
 (Android's error shape).
+
+## `.fips` names, and working out the address yourself
+
+- Both tunnels answer `<npub>.fips` for the `fips` domain only (the Mac
+  from this change). `status` carries `dns_server` when they
+  do. The Mac turns `.fips` names on once for a saved config from the first
+  Mac starter (`dns.enabled: false`); a user who turns them off keeps them off.
+- An app doesn't need DNS to get the address: `addr` is a pure function of
+  the npub (above), so Nostr Vault can compute `fd…` itself (the Swift client
+  ships it as `MeshName.address(npub:)`). DNS (or a dial through the node)
+  is still what *registers* a key two or more hops away, so with no
+  `dns_server`, a first packet to an unregistered peer may get "no route"
+  until the node has seen that key on the mesh.
+
+## Letting another device in: `fipsnode://trust` (iPhone and iPad)
+
+The inbound filter drops every new flow unless its source is a peer the user
+added (`rust/src/filter.rs`). The bridge can't add one: it isn't
+authenticated, so any app could add itself. Instead an app opens:
+
+```
+fipsnode://trust?npub=<the other device's FIPS node npub>&name=iPad&from=Nostr%20Vault
+```
+
+FIPS Node opens on a sheet: "Nostr Vault wants your device 'iPad' to reach
+this phone. Allow?" (`app/App/TrustLink.swift`, `TrustSheet.swift`).
+
+- **Allow** adds the npub to `peers:` (named `name`, `via_nostr: true`,
+  `auto_connect`), and the tunnel restarts with it in `inbound_from:` too.
+  Nothing is ever added without that tap.
+- An npub already in `peers:` shows "Already allowed" and its entry is left
+  as the user set it. FIPS Node's own key, the public nodes it ships, a bad
+  checksum, or more than 32 trusted devices are refused with a reason.
+- `name` and `from` are shown as the link says (cleaned of control and
+  direction characters, at most 40 characters), and the sheet says FIPS Node
+  can't check which app sent it. Allow is live only after 0.8 s, and a second
+  link while a sheet is up is ignored.
+- Nothing comes back to the calling app. To see the result, ask `status`
+  after the user returns: the device's npub shows in `peers` once linked.
+- **Mac: not yet.** The Mac has Nostr off (Logen's B), so the engine refuses a
+  `peers:` entry with no address, and a phone has no fixed address. Mac trust
+  needs its own design (a trusted-only list the lib accepts). Until then a
+  phone can reach the Mac only if it is in the Mac's `peers:` with an address.
 
 ## Cost and limits
 

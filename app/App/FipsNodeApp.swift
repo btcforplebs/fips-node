@@ -116,6 +116,49 @@ final class AppModel {
         }
     }
 
+    // MARK: fipsnode://trust (TrustLink.swift)
+
+    /// The trust sheet on screen, if any.
+    var trustPrompt: TrustPrompt?
+
+    /// A `fipsnode://` link arrived. While a sheet is up, a second link is
+    /// ignored: it could otherwise swap the device under the user's finger.
+    func open(_ url: URL) {
+        guard trustPrompt == nil else { return }
+        do {
+            let req = try TrustRequest.parse(url)
+            switch req.plan(yaml: savedYAML, ownNpub: ownNpub()) {
+            case .add: trustPrompt = .ask(req)
+            case .alreadyTrusted: trustPrompt = .already(req)
+            case let .refused(why): trustPrompt = .refused(why)
+            }
+        } catch {
+            trustPrompt = .refused(error as? TrustRequest.Refusal ?? .notATrustLink)
+        }
+    }
+
+    /// The user tapped Allow. Planned again on the config running now, which
+    /// may have changed while the sheet was up. Saving hands the config to
+    /// the tunnel, which restarts on it with the device in `inbound_from:`.
+    func allow(_ req: TrustRequest) {
+        // An unsaved (invalid) Settings edit would be replaced: ask first (Tron #3).
+        guard yaml == savedYAML else {
+            trustPrompt = .refused(.rules("finish or undo your Settings edit first, then open the link again."))
+            return
+        }
+        switch req.plan(yaml: savedYAML, ownNpub: ownNpub()) {
+        case let .add(next):
+            yaml = next
+            trustPrompt = configProblem == nil && savedYAML == next ? nil : .refused(.rules(configProblem ?? "not saved"))
+        case .alreadyTrusted: trustPrompt = nil
+        case let .refused(why): trustPrompt = .refused(why)
+        }
+    }
+
+    private func ownNpub() -> String? {
+        (try? keyStore.loadOrGenerate()).flatMap(AppModel.npub(for:))
+    }
+
     static func npub(for key: NodeKey) -> String? {
         key.withEngineNsec { nsec in
             guard let p = FipsNodeNpub(nsec) else { return nil }
@@ -149,6 +192,20 @@ struct RootView: View {
             }
         }
         .task { app.runDevHooks() }
+        // fipsnode://trust?npub=…&name=…&from=… (TrustLink.swift): a sheet
+        // asks first; nothing is added without Allow.
+        .onOpenURL { app.open($0) }
+        // In its own window above everything (Tron): a sheet from here would
+        // not show while Advanced or a Home sheet is up, and trustPrompt
+        // would then block every later link.
+        .onChange(of: app.trustPrompt) { _, prompt in
+            if let prompt {
+                TrustWindow.show(TrustSheet(prompt: prompt, onAllow: { app.allow($0) }, onClose: { app.trustPrompt = nil })
+                    .preferredColorScheme(FipsNodeTheme.colorScheme))
+            } else {
+                TrustWindow.hide()
+            }
+        }
         #if DEBUG
         // `-showWays YES`: open Ways to connect over the home (simulator stills).
         .fullScreenCover(isPresented: .constant(UserDefaults.standard.bool(forKey: "showWays"))) {

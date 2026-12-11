@@ -10,6 +10,8 @@ packages:
   FipsNodeStatus: { path: "${FIPS_PKGS}/fips-node-status-tao" }
   FipsNodeSettings: { path: "${FIPS_PKGS}/fips-node-settings-tory" }
   FipsNodeKeys: { path: "${FIPS_PKGS}/fips-node-keys-tidy" }
+  # The bridge (BridgeControlService), in the tunnel, client contract only.
+  FipsNodeNearby: { path: ../app/Nearby }
   Yams: { url: https://github.com/jpsim/Yams.git, from: 5.1.0 }
 settings:
   base:
@@ -58,6 +60,7 @@ targets:
     sources: [Tunnel, Shared, ../app/Shared/InboundYAML.swift, ../app/Shared/TunnelNetworkSettings.swift]
     dependencies:
       - package: FipsNodeKeys
+      - package: FipsNodeNearby
       - package: Yams
       - framework: ../rust/build/macos/FipsNode.xcframework
         embed: false
@@ -73,7 +76,7 @@ targets:
   FipsNodeMacTests:
     type: bundle.unit-test
     platform: macOS
-    sources: [Tests, App/MenuBarText.swift, App/FipsMark.swift, App/MacTunnelProvider.swift, Shared,
+    sources: [Tests, App/MenuBarText.swift, App/FipsMark.swift, App/MacTunnelProvider.swift, App/MacDNSUpgrade.swift, Shared,
               ../app/App/InboundPeers.swift, ../app/App/PublicBootstrap.swift, ../app/App/ConfigSync.swift, ../app/Shared/InboundYAML.swift,
               ../app/Shared/TunnelNetworkSettings.swift]
     dependencies:
