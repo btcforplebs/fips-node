@@ -192,7 +192,7 @@ struct MacAdvancedPage<Node: View, Settings: View, Key: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageBar(title: "Advanced", back: back)
+            PageBar(title: "Advanced", back: back, escapeGoesBack: false)
             Picker("", selection: $tab) {
                 Text("Node").tag("node")
                 Text("Settings").tag("settings")

@@ -22,6 +22,9 @@ struct PeersPage: View {
     let node: NodeModel
     let store: ConfigStore
     var back: (() -> Void)? = nil
+    /// The Mac's "Not saved" line: a peer the rules refused still shows in
+    /// the list, so say why here too. Nil on iOS.
+    var configProblem: String? = nil
     let onLink: (() -> Void)?
     @State private var npub = ""
     @State private var addr = ""
@@ -33,6 +36,7 @@ struct PeersPage: View {
 
     var body: some View {
         Page("Peers", back: back) {
+            if let configProblem { Banner(text: "Not saved: \(configProblem)") }
             Panel("Linked now") {
                 if !node.running {
                     Quiet("The node is off.")

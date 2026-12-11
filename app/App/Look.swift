@@ -121,6 +121,9 @@ struct Page<Content: View>: View {
 struct PageBar: View {
     let title: String
     var back: (() -> Void)?
+    /// Off where Escape must stay with the page (Advanced: Edit YAML's
+    /// unsaved draft would be dropped). Command-[ still goes back.
+    var escapeGoesBack = true
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -136,7 +139,7 @@ struct PageBar: View {
             .macPlainButton()
             #if os(macOS)
             .keyboardShortcut("[", modifiers: .command)
-            .background { Button("") { back?() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0).accessibilityHidden(true) }
+            .background { if escapeGoesBack { Button("") { back?() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0).accessibilityHidden(true) } }
             .help("Back")
             #endif
             .accessibilityLabel("Back")

@@ -193,7 +193,7 @@ struct MacRootView: View {
                         banner: app.configProblem.map { "Not saved: \($0)" } ?? app.keyProblem.map { "Node key: \($0)" },
                         page: $page)
             case .peers:
-                PeersPage(node: app.node, store: app.store, back: home, onLink: nil)
+                PeersPage(node: app.node, store: app.store, back: home, configProblem: app.configProblem, onLink: nil)
             case .ways:
                 MacWaysPage(model: WaysModel(source: app.source), yaml: app.savedYAML, port: app.port,
                             hosts: LANAddresses.current(), back: home)
