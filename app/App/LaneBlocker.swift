@@ -64,38 +64,16 @@ enum LaneBlocker: String, Equatable, CaseIterable {
     #endif
 }
 
-/// The card itself, under the lane's row.
+/// The card itself, under the lane's row: fips-android's amber line with
+/// the button that fixes it.
 struct LaneBlockerCard: View {
     let blocker: LaneBlocker
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(blocker.text)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(FipsNodeTheme.textPrimary)
-                Text(blocker.fix)
-                    .font(.footnote)
-                    .foregroundStyle(FipsNodeTheme.textSecondary)
-                if blocker.opensSettings {
-                    Button("Open Settings") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    }
-                    .font(.footnote.weight(.semibold))
-                    .tint(FipsNodeTheme.cyan)
-                    .buttonStyle(.borderless)
-                    .padding(.top, 2)
-                }
+        SubItem(title: blocker.text, why: blocker.fix, button: blocker.opensSettings ? "Open Settings" : nil) {
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
             }
-            Spacer(minLength: 0)
         }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(blocker.opensSettings ? .isButton : [])
     }
 }

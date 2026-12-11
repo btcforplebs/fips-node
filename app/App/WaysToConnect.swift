@@ -178,6 +178,9 @@ final class WaysModel {
     }
 }
 
+/// Ways to connect, after fips-android's LanesScreen: pushed from Home, one
+/// panel with a row per lane (glyph, what it is doing, its switch), what is
+/// still blocking a lane under it, then the internet ways.
 struct WaysToConnectView: View {
     @Bindable var nearby: NearbyModel
     @Bindable var bluetooth: BluetoothModel
@@ -190,31 +193,33 @@ struct WaysToConnectView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    row(.lan, on: nearby.lan, toggle: Binding(get: { nearby.lan }, set: { nearby.setLAN($0) }))
-                    if let b = blocker(.lan) { LaneBlockerCard(blocker: b) }
-                    NavigationLink {
-                        BluetoothView(model: bluetooth, inStack: true)
-                    } label: {
-                        row(.bluetooth, on: bluetooth.on, toggle: $bluetooth.on)
+        Page("Ways to connect") {
+            Panel {
+                row(.lan, on: nearby.lan, toggle: Binding(get: { nearby.lan }, set: { nearby.setLAN($0) }))
+                if let b = blocker(.lan) { LaneBlockerCard(blocker: b) }
+                Divider().overlay(FipsNodeTheme.border)
+                row(.bluetooth, on: bluetooth.on, toggle: $bluetooth.on)
+                if let b = blocker(.bluetooth) { LaneBlockerCard(blocker: b) }
+                NavigationLink {
+                    BluetoothView(model: bluetooth, inStack: true)
+                } label: {
+                    HStack {
+                        Text("Bluetooth details").font(.footnote)
+                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
                     }
-                    if let b = blocker(.bluetooth) { LaneBlockerCard(blocker: b) }
-                } header: { Text("Nearby") } footer: {
-                    Text(NearbyReply.caption + " A switch starts and stops that radio only; the node keeps running.")
-                }
-                Section {
-                    row(.publicNodes, on: true, toggle: nil)
-                    row(.droplet, on: true, toggle: nil)
-                    row(.manual, on: true, toggle: nil)
-                } header: { Text("Internet") } footer: {
-                    Text("Always on while the node is. Change these peers under Peers or Advanced > Settings. Nothing here posts where this phone is.")
+                    .foregroundStyle(FipsNodeTheme.cyan)
+                    .padding(.leading, 42)
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(FipsNodeTheme.page)
-            .navigationTitle("Ways to connect")
+            Panel("Internet") {
+                ForEach(Array([Way.publicNodes, .droplet, .manual].enumerated()), id: \.element) { i, way in
+                    if i > 0 { Divider().overlay(FipsNodeTheme.border) }
+                    row(way, on: true, toggle: nil)
+                }
+            }
+            Panel {
+                Quiet("The internet ways (public nodes and peers you added) are always on while the node is; change them on Peers or under Advanced > Settings. A switch above starts and stops that radio only; the node keeps running. " + NearbyReply.caption + " Nothing here posts where this phone is.")
+            }
         }
         .onAppear { model.start(); nearby.startPolling(); nearby.askPermissionIfLANOn() }
         .onDisappear { model.stop(); nearby.stopPolling() }
@@ -235,16 +240,19 @@ struct WaysToConnectView: View {
     private func row(_ way: Way, on: Bool, toggle: Binding<Bool>?) -> some View {
         let s = model.stats[way]
         let linked = model.running && on && (s?.linked ?? 0) > 0
+        let blocked = blocker(way) != nil
         return HStack(spacing: 14) {
             Image(systemName: way.glyph)
                 .font(.title3)
                 .frame(width: 28)
-                .foregroundStyle(linked ? FipsNodeTheme.cyanBright : on ? FipsNodeTheme.cyan : FipsNodeTheme.textMuted)
+                .foregroundStyle(blocked ? FipsNodeTheme.amber : linked ? FipsNodeTheme.cyanBright
+                                 : on ? FipsNodeTheme.cyan : FipsNodeTheme.textSecondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(way.title).foregroundStyle(FipsNodeTheme.textPrimary)
                 Text(Ways.line(way, on: on, nodeRunning: model.running, stats: s, configured: (way == .lan || way == .bluetooth) ? nil : configured[way] ?? 0))
                     .font(.footnote)
                     .foregroundStyle(FipsNodeTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.opacity)
             }
             Spacer(minLength: 0)
@@ -252,7 +260,7 @@ struct WaysToConnectView: View {
                 Toggle(way.title, isOn: toggle).labelsHidden().tint(FipsNodeTheme.cyan)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
     }
 }

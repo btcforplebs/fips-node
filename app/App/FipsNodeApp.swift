@@ -25,9 +25,16 @@ final class AppModel {
     var yaml: String {
         didSet {
             guard yaml != oldValue else { return }
+            if yaml != store.yaml { try? store.replace(yaml: yaml) }
             check()
         }
     }
+
+    /// The config as Home, Peers and Link a Device edit it (phone rules on).
+    /// Every edit comes back through `yaml`, so it is checked and saved there.
+    @ObservationIgnored private(set) var store: ConfigStore!
+    /// The running node, as Home and Peers show it.
+    @ObservationIgnored private(set) var node: NodeModel!
 
     /// Save + hand to the tunnel only a config that keeps ConfigRules.
     private func check() {
@@ -50,8 +57,8 @@ final class AppModel {
     /// LAN lane (app/Nearby, runs in the tunnel): on by default, like
     /// fips-android. Its switch is Advanced > LAN.
     @ObservationIgnored private(set) var nearby: NearbyModel!
-    /// Where Ways to connect reads its stats: the tunnel (a demo source under
-    /// `-waysDemo YES` in Debug, for simulator stills).
+    /// Where Home, Peers and Ways to connect read the node: the tunnel (a
+    /// demo source under `-waysDemo YES` in Debug, for simulator stills).
     var waysSource: StatusSource {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "waysDemo") { return WaysDemoSource() }
@@ -79,8 +86,16 @@ final class AppModel {
             guard let source else { throw TunnelSourceError.notConnected }
             return try await source.sendRaw(msg)
         })
-        nearby.askPermissionIfLANOn()
+        // Before the first start, the Local Network ask waits for its setup card.
+        if UserDefaults.standard.bool(forKey: SetupStep.doneKey) { nearby.askPermissionIfLANOn() }
+        let store = ConfigStore(yaml: start)
+        store.phonePrivacy = true
+        self.store = store
+        node = NodeModel(source: { [weak self] in self?.waysSource }, engine: { [weak self] in self?.source })
         ensureKey()
+        store.onChange = { [weak self] in self?.yaml = $0 }
+        // The iris seeds follow the Public Seeds switch (FipsNodeHome did this on appear).
+        store.ensurePublicNodes()
         // "Help route for others" writes its flag and the YAML; whichever
         // lands second, check again so the pair is judged together.
         defaultsObserver = NotificationCenter.default.addObserver(
@@ -172,25 +187,12 @@ struct RootView: View {
     @Bindable var app: AppModel
     @Environment(\.scenePhase) private var scenePhase
 
-    /// Simple by default (Logen d5ddd9f6): one switch, one status line, Link a
-    /// Device, and one closed Advanced row holding everything else.
+    /// fips-android's layout (Logen, FIPS-MAIN b0486c00): Home with the big
+    /// switch, Peers and Ways to connect pushed from it, a setup card on the
+    /// first start. Kept: Link a Device and the one Advanced switch
+    /// (d5ddd9f6), which opens the node details, every setting and the key.
     var body: some View {
-        FipsNodeHome(yaml: $app.yaml, engine: app.source) {
-            AdvancedTabs(app: app)
-        }
-        .overlay(alignment: .top) {
-            if let problem = app.configProblem {
-                Label("Not saved: \(problem)", systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote).foregroundStyle(FipsNodeTheme.amber)
-                    .padding(10).background(FipsNodeTheme.panel, in: RoundedRectangle(cornerRadius: 10))
-                    .padding()
-            } else if let problem = app.keyProblem {
-                Label("Node key: \(problem)", systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote).foregroundStyle(FipsNodeTheme.amber)
-                    .padding(10).background(FipsNodeTheme.panel, in: RoundedRectangle(cornerRadius: 10))
-                    .padding()
-            }
-        }
+        NodeHome(app: app, node: app.node, store: app.store)
         .task { app.runDevHooks() }
         // fipsnode://trust?npub=…&name=…&from=… (TrustLink.swift): a sheet
         // asks first; nothing is added without Allow.
@@ -206,13 +208,6 @@ struct RootView: View {
                 TrustWindow.hide()
             }
         }
-        #if DEBUG
-        // `-showWays YES`: open Ways to connect over the home (simulator stills).
-        .fullScreenCover(isPresented: .constant(UserDefaults.standard.bool(forKey: "showWays"))) {
-            WaysToConnectView(nearby: app.nearby, bluetooth: app.bluetooth,
-                              model: WaysModel(source: app.waysSource), yaml: app.savedYAML)
-        }
-        #endif
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, app.keyProblem != nil { app.ensureKey() }
         }
@@ -220,6 +215,7 @@ struct RootView: View {
 }
 
 /// Behind Advanced: the node's details, every setting and the node key.
+/// Ways to connect moved up front, onto Home (fips-android).
 /// The Node tab opens on Details: the home already has the one power switch.
 struct AdvancedTabs: View {
     @Bindable var app: AppModel
@@ -227,6 +223,10 @@ struct AdvancedTabs: View {
     @AppStorage("fipsNode.advancedTab") private var tab = "node"
 
     var body: some View {
+        tabs.onAppear { if tab == "ways" { tab = "node" } } // Connect moved to Home
+    }
+
+    private var tabs: some View {
         TabView(selection: $tab) {
             FipsNodeStatusRoot(source: app.source, detailsOnly: true)
                 .tabItem { Label("Node", systemImage: "point.3.connected.trianglepath.dotted") }
@@ -247,12 +247,6 @@ struct AdvancedTabs: View {
             }
             .tabItem { Label("Key", systemImage: "key") }
             .tag("key")
-            // fips-android's "Ways to connect": LAN, Bluetooth (details one
-            // tap down) and the internet peers, each with its switch and stats.
-            WaysToConnectView(nearby: app.nearby, bluetooth: app.bluetooth,
-                              model: WaysModel(source: app.waysSource), yaml: app.savedYAML)
-                .tabItem { Label("Connect", systemImage: "point.3.filled.connected.trianglepath.dotted") }
-                .tag("ways")
         }
     }
 }
