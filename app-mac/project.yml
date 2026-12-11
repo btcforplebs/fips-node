@@ -33,7 +33,11 @@ targets:
     platform: macOS
     # InboundPeers (+ the PublicBootstrap list it reads) and InboundYAML are
     # the iOS app's, shared so both apps trust the same peers.
-    sources: [App, Shared, ../app/App/InboundPeers.swift, ../app/App/PublicBootstrap.swift, ../app/App/ConfigSync.swift, ../app/Shared/InboundYAML.swift]
+    # The iPhone's Home/Peers/Ways parts (the fips-android redesign), built
+    # for both: Look, HomeParts, PeersPage, PeerPaths, WaysCore, SetupCards.
+    sources: [App, Shared, ../app/App/InboundPeers.swift, ../app/App/PublicBootstrap.swift, ../app/App/ConfigSync.swift, ../app/Shared/InboundYAML.swift,
+              ../app/App/Look.swift, ../app/App/HomeParts.swift, ../app/App/PeersPage.swift, ../app/App/PeerPaths.swift,
+              ../app/App/WaysCore.swift, ../app/App/SetupCards.swift]
     dependencies:
       - target: FipsNodeMacTunnel
       - package: FipsNodeStatus
@@ -78,9 +82,12 @@ targets:
     platform: macOS
     sources: [Tests, App/MenuBarText.swift, App/FipsMark.swift, App/MacTunnelProvider.swift, App/MacDNSUpgrade.swift, Shared,
               ../app/App/InboundPeers.swift, ../app/App/PublicBootstrap.swift, ../app/App/ConfigSync.swift, ../app/Shared/InboundYAML.swift,
-              ../app/Shared/TunnelNetworkSettings.swift]
+              ../app/Shared/TunnelNetworkSettings.swift,
+              App/MacHome.swift, App/MacWaysPage.swift, ../app/App/Look.swift, ../app/App/HomeParts.swift, ../app/App/PeersPage.swift,
+              ../app/App/PeerPaths.swift, ../app/App/WaysCore.swift, ../app/App/SetupCards.swift]
     dependencies:
       - package: FipsNodeSettings
+      - package: FipsNodeStatus
       - package: Yams
     settings:
       base:

@@ -1,9 +1,9 @@
 import SwiftUI
 import AppKit
 
-/// Dev screenshots without Screen Recording: `-snapshot <dir>` draws each tab
-/// of the app's own window into <dir>/<tab>.png from inside the process, then
-/// leaves the app running.
+/// Dev screenshots without Screen Recording: `-snapshot <dir>` draws each page
+/// (MacPage: home, peers, ways, pair, advanced) of the app's own window into
+/// <dir>/<page>.png from inside the process, then leaves the app running.
 @MainActor
 enum Snapshot {
     static func runIfAsked(app: MacAppModel) async {
@@ -12,11 +12,11 @@ enum Snapshot {
         // Sandboxed: a relative name lands in the app container's tmp.
         let dir = args[i + 1].hasPrefix("/") ? URL(fileURLWithPath: args[i + 1]) : FileManager.default.temporaryDirectory.appendingPathComponent(args[i + 1])
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let tabs = (args.firstIndex(of: "-tabs").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "node,pair")
+        let tabs = (args.firstIndex(of: "-tabs").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "home,pair")
             .split(separator: ",").map(String.init)
         for t in tabs {
             if t == "menubar" { await menuBar(app: app, into: dir); continue }
-            UserDefaults.standard.set(t, forKey: "fipsNodeMac.tab")
+            UserDefaults.standard.set(t, forKey: MacPage.key)
             try? await Task.sleep(for: .seconds(4))
             guard let view = NSApp.windows.first(where: { $0.isVisible })?.contentView else { continue }
             guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }

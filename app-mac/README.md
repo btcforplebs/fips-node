@@ -6,16 +6,31 @@ App `com.havenapp.fipsnode.mac` + packet tunnel app extension
 Dev signing only: the Mac app has no App Store Connect record and no TestFlight
 build. (The iOS app is on internal TestFlight, builds 2 and 3; see `app/README.md`.)
 
-- **Node**: Tao's `FipsNodeStatusRoot` over `App/TunnelSource.swift` (a copy of
-  the iOS one in `app/`, checking the Mac rules).
-- **Link iPhone**: a QR the phone scans in Advanced -> Add peer:
+The window follows the iPhone's layout (fips-android's, Logen FIPS-MAIN
+2b1ed353): Home, and one page at a time opened from it with a back arrow
+(Escape or Command-[ also go back). `App/MacHome.swift`, `App/MacWaysPage.swift`;
+the parts shared with the iPhone are in `../app/App` (Look, HomeParts,
+PeersPage, PeerPaths, WaysCore, SetupCards), built for both.
+
+- **Home**: the power ring over the mesh, "FIPS is on/off", the stats strip
+  (Peers · Up · Best ping), the npub with copy, Link your iPhone, Peers, Ways
+  to connect, the Advanced switch. The first click shows one card (the VPN
+  prompt), skipped on a Mac that already has a saved config.
+- **Link your iPhone**: a QR the phone scans with Link a Device:
   `fips:<npub>?udp=<lan-ip>:<port>&udp=…&name=<Mac name>` (`App/PairLink.swift`).
   The phone keeps the peer on the device. The QR follows DHCP changes (rechecked every 5 s).
-- **Settings**: Tory's `FipsNodeSettingsView`, checked by `MacEngineValidator`
-  (schema, `MacConfigRules`, then `FipsNodeValidateConfig`).
-- **Key** (Advanced): Tidy's `NodeKeyView`. The mesh key is made silently on
-  first launch, in Keychain group `525WQ48Y72.com.havenapp.fipsnode.mac.shared`;
-  it is never an account key.
+- **Peers**: the iPhone's page: linked now with every path, public nodes,
+  added by hand, Add a peer (no Scan or paste: the phone scans the Mac).
+- **Ways to connect**: LAN on the fixed UDP port (where phones dial it) and
+  the internet peers the config lists. No switches: no Bonjour, Bluetooth or
+  Nostr on the Mac (rules below).
+- **Advanced** (behind the switch): Node (Tao's `FipsNodeStatusRoot`, details
+  only, over `App/TunnelSource.swift`, a copy of the iOS one checking the Mac
+  rules), Settings (Tory's `FipsNodeSettingsView`, checked by
+  `MacEngineValidator`: schema, `MacConfigRules`, then
+  `FipsNodeValidateConfig`) and Key (Tidy's `NodeKeyView`). The mesh key is
+  made silently on first launch, in Keychain group
+  `525WQ48Y72.com.havenapp.fipsnode.mac.shared`; it is never an account key.
 
 ## Rules (Logen's B: the home IP never goes out)
 
@@ -36,7 +51,7 @@ scripts/build.sh                   # signed app in build/dd/Build/Products/Relea
 FIPS_PKGS=/path/to/detached scripts/build.sh   # build against fixed sibling commits
 ditto build/dd/Build/Products/Release/FipsNodeMac.app /Applications/FipsNodeMac.app
 open -a /Applications/FipsNodeMac.app --args -autostart YES   # turn FIPS on at launch
-open -a /Applications/FipsNodeMac.app --args -snapshot /tmp/snap -tabs node,pair   # PNGs, no Screen Recording needed
+open -a /Applications/FipsNodeMac.app --args -snapshot /tmp/snap -tabs home,peers,ways,pair   # PNGs, no Screen Recording needed
 open -a /Applications/FipsNodeMac.app --args -snapshot /tmp/snap -tabs menubar     # menu bar dot + panel PNGs
 ```
 

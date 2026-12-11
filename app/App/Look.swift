@@ -1,9 +1,26 @@
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit
+#endif
 import FipsNodeSettings
 
 // fips-android's building blocks (ui/Parts.kt), on the shared fips.network
 // colours (FipsNodeTheme = Android's Look.kt, the same hex values).
+// The Mac app (app-mac) uses them too; where macOS differs it says so.
+
+extension View {
+    /// macOS draws a plain `Button` as a bezelled push button; these buttons
+    /// bring their own look, as they do on iOS. No change on iOS.
+    @ViewBuilder func macPlainButton() -> some View {
+        #if os(macOS)
+        buttonStyle(.plain)
+        #else
+        self
+        #endif
+    }
+}
 
 /// A panel on the navy page, with an optional heading.
 struct Panel<Content: View>: View {
@@ -68,33 +85,22 @@ struct LinkRow: View {
 }
 
 /// A pushed page: Android's back arrow and title, then scrolling panels.
+/// `back` is the Mac's (one page at a time, like fips-android); on iOS it is
+/// nil and the arrow pops the NavigationStack.
 struct Page<Content: View>: View {
     let title: String
+    var back: (() -> Void)?
     @ViewBuilder var content: Content
-    @Environment(\.dismiss) private var dismiss
 
-    init(_ title: String, @ViewBuilder content: () -> Content) {
+    init(_ title: String, back: (() -> Void)? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
+        self.back = back
         self.content = content()
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            // Android's top bar: back arrow, then the title. Drawn here, not
-            // as a toolbar item (iOS 26+ wraps those in glass and drops text).
-            HStack(spacing: 4) {
-                Button { dismiss() } label: {
-                    Image(systemName: "arrow.left").font(.title3.weight(.medium))
-                        .foregroundStyle(FipsNodeTheme.cyan)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Back")
-                Text(title).font(.title3.weight(.semibold)).foregroundStyle(FipsNodeTheme.textPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 4)
-            .frame(height: 56)
+            PageBar(title: title, back: back)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) { content }
                     .padding(.horizontal, 12).padding(.vertical, 8)
@@ -103,7 +109,43 @@ struct Page<Content: View>: View {
             }
         }
         .background(FipsNodeTheme.page.ignoresSafeArea())
+        #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
+        #endif
+    }
+}
+
+/// Android's top bar: back arrow, then the title. Drawn here, not as a
+/// toolbar item (iOS 26+ wraps those in glass and drops text). On the Mac,
+/// Escape and Command-[ go back too.
+struct PageBar: View {
+    let title: String
+    var back: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button { if let back { back() } else { dismiss() } } label: {
+                Image(systemName: "arrow.left").font(.title3.weight(.medium))
+                    .foregroundStyle(FipsNodeTheme.cyan)
+                    .frame(width: 44, height: 44)
+                    #if os(macOS)
+                    .contentShape(Rectangle())
+                    #endif
+            }
+            .macPlainButton()
+            #if os(macOS)
+            .keyboardShortcut("[", modifiers: .command)
+            .background { Button("") { back?() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0).accessibilityHidden(true) }
+            .help("Back")
+            #endif
+            .accessibilityLabel("Back")
+            Text(title).font(.title3.weight(.semibold)).foregroundStyle(FipsNodeTheme.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 56)
     }
 }
 
@@ -123,13 +165,19 @@ struct CopyRow: View {
             }
             Spacer(minLength: 8)
             Button {
+                #if canImport(UIKit)
                 UIPasteboard.general.string = value
+                #else
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(value, forType: .string)
+                #endif
                 copied = true
                 Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
             } label: {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 44, height: 44)
             }
             .foregroundStyle(FipsNodeTheme.cyan)
+            .macPlainButton()
             .accessibilityLabel("Copy \(label)")
         }
         .padding(.vertical, 2)
@@ -188,6 +236,7 @@ struct SubItem: View {
     }
 }
 
+#if os(iOS)
 /// Swipe back on the pushed pages, which hide the system bar for Android's
 /// own (Tron L1): a hidden bar turns the pop gesture off. Only with more than
 /// one screen stacked, so the root never swipes.
@@ -201,3 +250,4 @@ extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
         viewControllers.count > 1
     }
 }
+#endif

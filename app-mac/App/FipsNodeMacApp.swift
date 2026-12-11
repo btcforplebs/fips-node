@@ -15,11 +15,12 @@ struct FipsNodeMacApp: App {
         // (MacAppDelegate); the menu bar panel opens it again.
         Window("FIPS Node (beta)", id: MacAppModel.mainWindowID) {
             MacRootView(app: app)
-                .frame(minWidth: 560, minHeight: 680)
+                .frame(minWidth: 520, minHeight: 640)
                 .preferredColorScheme(FipsNodeTheme.colorScheme)
                 .tint(FipsNodeTheme.cyan)
                 .task { await Snapshot.runIfAsked(app: app) }
         }
+        .defaultSize(width: 620, height: 820)
         // The menu bar icon: a light blue dot while the node is on, grey off.
         MenuBarExtra {
             MenuBarPanel(app: app)
@@ -38,6 +39,7 @@ final class MacAppModel {
     var yaml: String {
         didSet {
             guard yaml != oldValue else { return }
+            if let store, yaml != store.yaml { try? store.replace(yaml: yaml) }
             configProblem = MacConfigRules.problem(yaml)
             guard configProblem == nil else { return }
             MacNodeConfig.save(yaml)
@@ -58,6 +60,12 @@ final class MacAppModel {
     var switchProblem: String?
     static let mainWindowID = "main"
 
+    /// The config as Peers edits it. Every edit comes back through `yaml`,
+    /// so it is checked against MacConfigRules and saved there.
+    @ObservationIgnored private(set) var store: ConfigStore!
+    /// The running node as Home and Peers show it (polled while on screen).
+    @ObservationIgnored private(set) var node: NodeModel!
+
     let keyStore = NodeKeyStore(accessGroup: FipsNodeShared.keyAccessGroup)
     static let log = Logger(subsystem: "com.havenapp.fipsnode.mac", category: "app")
     @ObservationIgnored private(set) var source: TunnelSource!
@@ -65,6 +73,12 @@ final class MacAppModel {
 
     init() {
         AdvancedMode.migrate() // one Advanced switch for settings, status and the Key tab
+        let d = UserDefaults.standard
+        d.removeObject(forKey: "fipsNodeMac.tab") // the old tab bar; pages now (MacPage)
+        // A Mac that already ran FIPS has said yes to the VPN prompt: no card.
+        if d.object(forKey: SetupStep.doneKey) == nil, d.object(forKey: MacNodeConfig.defaultsKey) != nil {
+            d.set(true, forKey: SetupStep.doneKey)
+        }
         let start = MacNodeConfig.loadOrCreate()
         yaml = start
         savedYAML = start
@@ -72,6 +86,10 @@ final class MacAppModel {
         source = TunnelSource(yaml: { [weak self] in self?.savedYAML ?? start })
         // The profile may hold an older YAML than the one saved: hand it over.
         if configProblem == nil { Task { [source] in await source?.configChanged() } }
+        let store = ConfigStore(yaml: start)
+        self.store = store
+        store.onChange = { [weak self] in self?.yaml = $0 }
+        node = NodeModel(source: { [weak self] in self?.source }, engine: { [weak self] in self?.source })
         ensureKey()
         Task { await self.pollRunning() }
         // Dev: `-autostart YES` turns FIPS on at launch, like the switch.
@@ -124,9 +142,9 @@ final class MacAppModel {
         }
     }
 
-    /// Bring the window back (on `tab`, if given) and the app to the front.
-    func show(_ tab: MacTab?, _ openWindow: OpenWindowAction) {
-        if let tab { UserDefaults.standard.set(tab.rawValue, forKey: "fipsNodeMac.tab") }
+    /// Bring the window back (on `page`, if given) and the app to the front.
+    func show(_ page: MacPage?, _ openWindow: OpenWindowAction) {
+        if let page { UserDefaults.standard.set(page.rawValue, forKey: MacPage.key) }
         NSApp.setActivationPolicy(.regular)
         openWindow(id: Self.mainWindowID)
         NSApp.activate(ignoringOtherApps: true)
@@ -159,42 +177,51 @@ final class MacAppModel {
     }
 }
 
-enum MacTab: String { case node, pair, settings, key }
-
+/// The window: Home, or one page opened from it (MacPage), after the
+/// iPhone's layout (fips-android's). The problems banner sits on Home.
 struct MacRootView: View {
     @Bindable var app: MacAppModel
-    @AppStorage(AdvancedMode.key) private var showAdvanced = false // the one switch, shared with Settings and Node
-    @AppStorage("fipsNodeMac.tab") private var tab: MacTab = .node
+    @AppStorage(MacPage.key) private var page: MacPage = .home
+    @AppStorage(AdvancedMode.key) private var advancedOn = false // the one switch, shared with Settings and Node
 
     var body: some View {
-        TabView(selection: $tab) {
-            FipsNodeStatusRoot(source: app.source)
-                .tabItem { Label("Node", systemImage: "point.3.connected.trianglepath.dotted") }.tag(MacTab.node)
-            PairView(npub: app.npub, port: app.port, running: app.running)
-                .tabItem { Label("Link iPhone", systemImage: "qrcode") }.tag(MacTab.pair)
-            FipsNodeSettingsView(yaml: $app.yaml, validator: MacEngineValidator())
-                .tabItem { Label("Settings", systemImage: "gearshape") }.tag(MacTab.settings)
-            if showAdvanced {
-                NodeKeyView(
-                    store: app.keyStore,
-                    style: NodeKeyStyle(background: FipsNodeTheme.page, panel: FipsNodeTheme.panel,
-                                        accent: FipsNodeTheme.cyan, danger: FipsNodeTheme.red),
-                    npubFor: MacAppModel.npub(for:),
-                    onChange: { [app] in
-                        app.ensureKey()
-                        Task { await app.source?.restartIfRunning() }
-                    }
-                )
-                .tabItem { Label("Key", systemImage: "key") }.tag(MacTab.key)
+        let home = { page = .home }
+        Group {
+            switch advancedOn || page != .advanced ? page : .home {
+            case .home:
+                MacHome(node: app.node, store: app.store, port: app.port,
+                        banner: app.configProblem.map { "Not saved: \($0)" } ?? app.keyProblem.map { "Node key: \($0)" },
+                        page: $page)
+            case .peers:
+                PeersPage(node: app.node, store: app.store, back: home, onLink: nil)
+            case .ways:
+                MacWaysPage(model: WaysModel(source: app.source), yaml: app.savedYAML, port: app.port,
+                            hosts: LANAddresses.current(), back: home)
+            case .pair:
+                PairView(npub: app.npub, port: app.port, running: app.running, back: home)
+            case .advanced:
+                MacAdvancedPage(back: home) {
+                    FipsNodeStatusRoot(source: app.source, detailsOnly: true)
+                } settingsTab: {
+                    FipsNodeSettingsView(yaml: $app.yaml, validator: MacEngineValidator())
+                } keyTab: {
+                    NodeKeyView(
+                        store: app.keyStore,
+                        style: NodeKeyStyle(background: FipsNodeTheme.page, panel: FipsNodeTheme.panel,
+                                            accent: FipsNodeTheme.cyan, danger: FipsNodeTheme.red),
+                        npubFor: MacAppModel.npub(for:),
+                        onChange: { [app] in
+                            app.ensureKey()
+                            Task { await app.source?.restartIfRunning() }
+                        }
+                    )
+                }
             }
         }
-        .overlay(alignment: .top) {
-            if let problem = app.configProblem ?? app.keyProblem.map({ "Node key: \($0)" }) {
-                Label(problem, systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote).foregroundStyle(FipsNodeTheme.amber)
-                    .padding(10).background(FipsNodeTheme.panel, in: RoundedRectangle(cornerRadius: 10))
-                    .padding()
-            }
-        }
+        .background(FipsNodeTheme.page)
+        .onAppear { app.node.start() }
+        .onDisappear { app.node.stop() }
     }
 }
+
+extension TunnelSource: FipsNodeEngine {}

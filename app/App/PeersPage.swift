@@ -16,11 +16,13 @@ enum PeerAdd {
 
 /// Peers, after fips-android's PeersScreen: who the node is linked to now,
 /// each with every path fips holds to it; the public nodes; the peers added
-/// by hand; and a form to add one.
+/// by hand; and a form to add one. The Mac (app-mac) shows the same page with
+/// its own back action and no Scan or paste (the iPhone scans the Mac).
 struct PeersPage: View {
     let node: NodeModel
     let store: ConfigStore
-    let onLink: () -> Void
+    var back: (() -> Void)? = nil
+    let onLink: (() -> Void)?
     @State private var npub = ""
     @State private var addr = ""
     @State private var problem: String?
@@ -30,12 +32,12 @@ struct PeersPage: View {
     }
 
     var body: some View {
-        Page("Peers") {
+        Page("Peers", back: back) {
             Panel("Linked now") {
                 if !node.running {
                     Quiet("The node is off.")
                 } else if node.peers.isEmpty {
-                    Quiet("No peers yet. Nodes on this Wi-Fi are found by themselves.")
+                    Quiet(PeersWords.noPeersYet)
                 } else {
                     let rows = node.peers.enumerated().sorted { a, b in
                         a.element.connected != b.element.connected ? a.element.connected : a.offset < b.offset
@@ -48,7 +50,7 @@ struct PeersPage: View {
             }
 
             Panel("Public nodes") {
-                Quiet("Public FIPS nodes this phone dials by default, over UDP, or TCP where UDP is blocked. They see this phone's IP address, not what it sends.")
+                Quiet(PeersWords.publicNodes)
                 let publics = PublicPeers.inConfig(store.peers)
                 if publics.isEmpty { Quiet("None in your config.") }
                 ForEach(publics, id: \.npub) { e in
@@ -80,6 +82,7 @@ struct PeersPage: View {
                             Image(systemName: "xmark").frame(width: 44, height: 44)
                         }
                         .foregroundStyle(FipsNodeTheme.textSecondary)
+                        .macPlainButton()
                         .accessibilityLabel("Remove \(p.alias.isEmpty ? "peer" : p.alias)")
                     }
                 }
@@ -92,11 +95,13 @@ struct PeersPage: View {
                 Button("Add", action: add)
                     .buttonStyle(FilledButtonStyle())
                     .disabled(npub.trimmingCharacters(in: .whitespaces).isEmpty || addr.trimmingCharacters(in: .whitespaces).isEmpty)
-                Button { onLink() } label: {
-                    Label("Scan or paste a link instead", systemImage: "qrcode.viewfinder")
-                        .font(.subheadline).frame(maxWidth: .infinity, minHeight: 40)
+                if let onLink {
+                    Button { onLink() } label: {
+                        Label("Scan or paste a link instead", systemImage: "qrcode.viewfinder")
+                            .font(.subheadline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .foregroundStyle(FipsNodeTheme.cyan)
                 }
-                .foregroundStyle(FipsNodeTheme.cyan)
                 Quiet("Saved peers are dialled every time the node starts.")
             }
         }
@@ -123,6 +128,18 @@ struct PeersPage: View {
     private func remove(_ p: FipsNodeSettings.Peer) {
         store.setPeers(store.peers.filter { $0.npub.lowercased() != p.npub.lowercased() })
     }
+}
+
+/// The words that name the device: this phone, or (app-mac) this Mac,
+/// which finds no one by itself: phones dial it from its QR.
+enum PeersWords {
+    #if os(macOS)
+    static let noPeersYet = "No peers yet. Link your iPhone from Home, or add a peer below."
+    static let publicNodes = "Public FIPS nodes this Mac dials, over UDP. They see this Mac's IP address, not what it sends. The Mac starts with none."
+    #else
+    static let noPeersYet = "No peers yet. Nodes on this Wi-Fi are found by themselves."
+    static let publicNodes = "Public FIPS nodes this phone dials by default, over UDP, or TCP where UDP is blocked. They see this phone's IP address, not what it sends."
+    #endif
 }
 
 /// One peer: alias (or npub) and ping, its link times, then every path.
@@ -213,7 +230,11 @@ private struct Field: View {
             TextField("", text: $text)
                 .font(FipsNodeTheme.mono(.footnote))
                 .foregroundStyle(FipsNodeTheme.textPrimary)
+                #if os(iOS)
                 .textInputAutocapitalization(.never)
+                #else
+                .textFieldStyle(.plain)
+                #endif
                 .autocorrectionDisabled()
                 .focused($focused)
                 .padding(.horizontal, 12).frame(minHeight: 44)
