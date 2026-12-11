@@ -118,20 +118,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             self.startPathMonitor()
             let st = Self.statusDict()
             let address = st["address"] as? String ?? "fd00::1"
-            let mtu = st["mtu"] as? Int ?? 1280
-            let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
-            let v6 = NEIPv6Settings(addresses: [address], networkPrefixLengths: [128])
-            v6.includedRoutes = [NEIPv6Route(destinationAddress: "fd00::", networkPrefixLength: 8)]
-            settings.ipv6Settings = v6
-            settings.mtu = NSNumber(value: mtu)
-            // .fips names (Tidy, tidy/dns 6bd4b57): the node answers DNS for
-            // the "fips" domain only, inside the tunnel; absent when dns is off.
-            if let server = st["dns_server"] as? String {
-                let dns = NEDNSSettings(servers: [server])
-                dns.matchDomains = ["fips"]
-                dns.matchDomainsNoSearch = true
-                settings.dnsSettings = dns
-            }
+            let mtu = TunnelNetworkSettings.mtu
+            let settings = TunnelNetworkSettings.make(status: st, dns: true)
             self.setTunnelNetworkSettings(settings) { err in
                 if let err {
                     FipsNodeStop()

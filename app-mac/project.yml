@@ -55,7 +55,7 @@ targets:
   FipsNodeMacTunnel:
     type: app-extension
     platform: macOS
-    sources: [Tunnel, Shared, ../app/Shared/InboundYAML.swift]
+    sources: [Tunnel, Shared, ../app/Shared/InboundYAML.swift, ../app/Shared/TunnelNetworkSettings.swift]
     dependencies:
       - package: FipsNodeKeys
       - package: Yams
@@ -74,7 +74,8 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources: [Tests, App/MenuBarText.swift, App/FipsMark.swift, App/MacTunnelProvider.swift, Shared,
-              ../app/App/InboundPeers.swift, ../app/App/PublicBootstrap.swift, ../app/App/ConfigSync.swift, ../app/Shared/InboundYAML.swift]
+              ../app/App/InboundPeers.swift, ../app/App/PublicBootstrap.swift, ../app/App/ConfigSync.swift, ../app/Shared/InboundYAML.swift,
+              ../app/Shared/TunnelNetworkSettings.swift]
     dependencies:
       - package: FipsNodeSettings
       - package: Yams
