@@ -185,3 +185,37 @@ fn other_packets_to_the_resolver_address_are_the_nodes_to_refuse() {
     node.send_packet(&p).expect("send");
     assert_eq!(node.status().packets_to_mesh, 1);
 }
+
+/// A DNS override server the node cannot reach: the query goes into the mesh
+/// (and nowhere else), and the phone gets SERVFAIL from the server's address
+/// after about 1.5 s instead of waiting out iOS's 30 s.
+#[test]
+fn an_unreachable_dns_override_server_fails_fast_and_closed() {
+    let (node, rx) = start("");
+    let npub = npub_of(&generate_nsec()).unwrap();
+    let server = node.dns_override_server(&npub).expect("an npub");
+    let before = node.status().packets_to_mesh;
+    let q = question(0x5a5a, "example.com", A);
+    let mut p = packet(node.address(), 41000, &q);
+    p[24..40].copy_from_slice(&server.octets());
+    let started = Instant::now();
+    node.send_packet(&p).expect("send");
+    assert_eq!(node.status().packets_to_mesh, before + 1, "the query went into the mesh, to the server");
+    let end = started + Duration::from_secs(10);
+    let answer = loop {
+        let left = end.checked_duration_since(Instant::now()).expect("no SERVFAIL");
+        let Ok(p) = rx.recv_timeout(left) else { panic!("no SERVFAIL") };
+        if p.len() >= 60 && p[6] == 17 && u16::from_be_bytes([p[40], p[41]]) == 53 {
+            break p;
+        }
+    };
+    let waited = started.elapsed();
+    assert!(waited >= Duration::from_millis(1400) && waited < Duration::from_millis(2500), "{waited:?}");
+    assert_eq!(answer[8..24], server.octets(), "from the server the phone asked");
+    assert_eq!(u16::from_be_bytes([answer[42], answer[43]]), 41000);
+    assert_eq!(answer[48..50], [0x5a, 0x5a]);
+    assert_eq!(answer[51] & 0x0f, SERVFAIL);
+    assert_eq!(node.status().packets_to_mesh, before + 1, "nothing else was sent");
+    let more = rx.recv_timeout(Duration::from_secs(2));
+    assert!(more.as_ref().map_or(true, |p| p.len() < 42 || p[6] != 17), "a second DNS answer: {more:?}");
+}
