@@ -4,12 +4,14 @@ import Network
 import os
 import FipsNode
 import FipsNodeKeys
+import FipsNodeNearby
 
 // The FIPS node in the Mac packet tunnel (an app extension, dev signed).
 // Copied from the iOS tunnel (app/Tunnel/PacketTunnelProvider.swift, Tory's
 // S2, shape from Ted's S0): fd00::/8 route, MTU from the engine,
 // NWPathMonitor -> FipsNodeNetworkChanged. Mac changes: memory numbers
-// without jetsam's os_proc_available_memory, and the Mac log subsystem.
+// without jetsam's os_proc_available_memory, the Mac log subsystem, and a
+// bridge that answers only the client contract (no radio hop on the Mac).
 
 private func logLine(ctx: UnsafeMutableRawPointer?, line: UnsafePointer<CChar>?) {
     guard let line else { return }
@@ -59,6 +61,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let log = Logger(subsystem: "com.havenapp.fipsnode.mac", category: "tunnel")
     private let pathMonitor = NWPathMonitor()
     private let work = DispatchQueue(label: "fipsnode.control", qos: .utility, attributes: .concurrent)
+    /// Bridge port 127.0.0.1:4240, client contract only (docs/BRIDGE_CONTRACT.md):
+    /// another app on this Mac (Nostr Vault) asks `status` and `resolve`.
+    /// `hello`, `dial` and `linked` get no reply here, so no app can make
+    /// the Mac's node dial anything.
+    private lazy var bridge = BridgeControlService(node: NearbyNode(
+        statusJSON: { FipsNodeStatusJSON().map { p in defer { FipsNodeFreeString(p) }; return Data(String(cString: p).utf8) } },
+        control: { cmd, params, ms in
+            var out: UnsafeMutablePointer<CChar>?
+            let rc = FipsNodeControl(cmd, params, ms, &out)
+            defer { FipsNodeFreeString(out) }
+            return (rc, out.map { String(cString: $0) } ?? "")
+        }), contractOnly: true)
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         FipsNodeSetLogCallback(logLine, nil, "info")
@@ -93,7 +107,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let st = Self.statusDict()
             let address = st["address"] as? String ?? "fd00::1"
             let mtu = TunnelNetworkSettings.mtu
-            let settings = TunnelNetworkSettings.make(status: st, dns: false)
+            let settings = TunnelNetworkSettings.make(status: st, dns: true)
             self.setTunnelNetworkSettings(settings) { err in
                 if let err {
                     FipsNodeStop()
@@ -102,6 +116,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.log.notice("started \(address, privacy: .public) mtu \(mtu)")
                 self.readLoop()
                 completionHandler(nil)
+                NearbyLog.sink = { LogRing.shared.append($0) }
+                self.bridge.start()
             }
         }
     }
@@ -137,6 +153,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         log.notice("stop reason \(reason.rawValue)")
         pathMonitor.cancel()
+        bridge.stop()
         FipsNodeStop()
         completionHandler()
     }

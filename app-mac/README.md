@@ -52,6 +52,14 @@ because a stripped proc-macro dylib fails dyld on macOS 27. The tunnel
 extension is sandboxed (macOS requires it); the app is not, so `-snapshot`
 can write anywhere.
 
+## Bridge and .fips names
+
+The tunnel opens the bridge on `127.0.0.1:4240` with the client contract only
+(`status`, `resolve`; no `hello`/`dial`/`linked`), so Nostr Vault on this Mac
+can find the node, and answers `<npub>.fips` like the iOS tunnel
+(`docs/BRIDGE_CONTRACT.md`). A config saved by the first Mac starter
+(`dns.enabled: false`) is turned on once (`App/MacDNSUpgrade.swift`).
+
 ## Menu bar
 
 A small dot sits in the menu bar: light blue (#5ab7e0) while the node is on,

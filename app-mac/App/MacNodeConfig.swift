@@ -7,10 +7,15 @@ import FipsNodeSettings
 enum MacNodeConfig {
     static let defaultsKey = "fipsNodeMac.yaml"
 
-    static func loadOrCreate() -> String {
-        if let s = UserDefaults.standard.string(forKey: defaultsKey), !s.isEmpty { return s }
+    static func loadOrCreate(_ d: UserDefaults = .standard) -> String {
+        if let s = d.string(forKey: defaultsKey), !s.isEmpty {
+            let next = MacDNSUpgrade.apply(s, d)
+            if next != s { d.set(next, forKey: defaultsKey) }
+            return next
+        }
         let s = starterYAML(port: Int.random(in: 20000...60999))
-        save(s)
+        d.set(s, forKey: defaultsKey)
+        d.set(MacDNSUpgrade.version, forKey: MacDNSUpgrade.versionKey)
         return s
     }
 
@@ -19,6 +24,7 @@ enum MacNodeConfig {
     /// A full node (not leaf-only) on one fixed UDP port, picked once, with
     /// Nostr off: nothing about this Mac goes to relays (Logen's B). Peers
     /// dial it on the LAN from its QR; it accepts any peer that dials in.
+    /// `.fips` names are on: answered inside the tunnel, never sent out.
     static func starterYAML(port: Int) -> String {
         """
         node:
@@ -31,7 +37,7 @@ enum MacNodeConfig {
               advert_relays: ["wss://relay.primal.net", "wss://relay.btcforplebs.com"]
               dm_relays: ["wss://relay.primal.net", "wss://relay.btcforplebs.com"]
         dns:
-          enabled: false
+          enabled: true
         transports:
           udp:
             bind_addr: "0.0.0.0:\(port)"
