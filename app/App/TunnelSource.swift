@@ -105,8 +105,16 @@ final class TunnelSource: StatusSource, FipsNodeEngine {
         guard !loaded else { return }
         loaded = true
         let all = (try? await NETunnelProviderManager.loadAllFromPreferences()) ?? []
-        manager = all.first { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == FipsNodeShared.tunnelBundle }
-        Probe.log("vpn profiles \(all.count), ours enabled=\(manager?.isEnabled.description ?? "none") onDemand=\(manager?.isOnDemandEnabled.description ?? "-")")
+        let ours = all.filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == FipsNodeShared.tunnelBundle }
+        // Two launches racing their first save can each make a profile; iOS
+        // then lists several FIPS Nodes and only one is enabled. Keep that
+        // one (or the first) and remove the rest, so there is only ever one.
+        manager = ours.first(where: \.isEnabled) ?? ours.first
+        var dropped = 0
+        for m in ours where m !== manager {
+            if (try? await m.removeFromPreferences()) != nil { dropped += 1 }
+        }
+        Probe.log("vpn profiles \(all.count), ours \(ours.count) dropped \(dropped), enabled=\(manager?.isEnabled.description ?? "none") onDemand=\(manager?.isOnDemandEnabled.description ?? "-")")
     }
 
     private func configure(_ m: NETunnelProviderManager) {
