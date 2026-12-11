@@ -199,6 +199,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         case .log:
             let lines = LogRing.shared.tail(req.maxLines ?? 200)
             completionHandler?(try? JSONEncoder().encode(lines))
+        case .control where req.command == BridgeAppBook.command:
+            // Answered here, not by the engine: who has said hello on 4240.
+            completionHandler?(bridge.appsJSON())
         case .control:
             // Only show_* reads from the app; FipsNodeControl blocks, so off this queue.
             guard let cmd = req.command, cmd.hasPrefix("show_") else {

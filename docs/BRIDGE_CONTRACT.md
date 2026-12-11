@@ -27,6 +27,17 @@ Source: `app/Nearby/Sources/FipsNodeNearby/BridgeControl.swift`
   is off). That is the "is it installed and on" check: the app should fall
   back to its own path.
 
+## Naming your app: `"app"` (optional)
+
+Any request may carry `"app":"<your app's name or bundle id>"`, for example
+`{"v":1,"op":"status","app":"Nostr Vault"}`. FIPS Node on iPhone and iPad
+lists every app that has talked to the bridge on its Home, under "Apps using
+this node", with when it was first and last seen (`BridgeAppLog`,
+`BridgeAppBook` in `BridgeApps.swift`). A request without it shows as
+"Unnamed app". It changes no reply. Control characters are dropped and at
+most 64 characters kept. The node can't check the name, since any app can
+reach 127.0.0.1, so Home says so. `BridgeClient(app:)` sends it for you.
+
 ## `status`: is the node up, and what is it
 
 ```json
@@ -152,7 +163,7 @@ that carry a radio hop and are described at the top of `BridgeControl.swift`.
 `BridgeClient` in the `FipsNodeNearby` package. It blocks, so call it off the main thread.
 
 ```swift
-let fips = BridgeClient()                 // 127.0.0.1:4240, 1 s timeout
+let fips = BridgeClient(app: "Nostr Vault") // 127.0.0.1:4240, 1 s timeout; app is optional
 if let st = try? fips.status(), st.running {
     // FIPS Node is on: use st.npub / st.address, route over the tunnel.
     let r = try fips.resolve("\(npub).fips")

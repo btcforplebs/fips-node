@@ -11,6 +11,10 @@ import CryptoKit
 ///     app -> {"v":1,"op":"dial","npub":"<neighbour npub>","port":<relay port>}
 ///     node <- {"v":1,"op":"dial","npub":"…","rc":0}
 ///
+/// Any request may also carry `"app":"<name or bundle id>"` (optional, at
+/// most 64 characters kept): the node lists who has talked to it on Home's
+/// "Apps using this node" (``BridgeAppLog``). It changes no answer.
+///
 /// Radio lane (app/Radio, FipsRadioLanes: Bluetooth LE). The hello answer
 /// also carries `"radio":<port>`, the node's non-accepting UDP instance
 /// (`RadioTransport`, `[::]`, mtu 1400). A dial with `"lane":"radio"` makes the
@@ -70,9 +74,18 @@ public enum BridgeControl {
         case badName
     }
 
-    public static func parse(_ d: Data) -> Request? {
+    public static func parse(_ d: Data) -> Request? { parseWithApp(d)?.request }
+
+    /// The request and its optional `"app"` field (``BridgeAppLog/name(_:)``),
+    /// "" when the app didn't name itself.
+    public static func parseWithApp(_ d: Data) -> (request: Request, app: String)? {
         guard d.count <= 512, let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
-              (o["v"] as? NSNumber)?.intValue == 1, let op = o["op"] as? String else { return nil }
+              let req = request(o) else { return nil }
+        return (req, BridgeAppLog.name(o["app"]))
+    }
+
+    private static func request(_ o: [String: Any]) -> Request? {
+        guard (o["v"] as? NSNumber)?.intValue == 1, let op = o["op"] as? String else { return nil }
         switch op {
         case "hello": return .hello
         case "status": return .status
@@ -184,6 +197,8 @@ public final class BridgeControlService: @unchecked Sendable {
     private var snapshotCache = NodeInfoCache()
     private var snapshot = BridgeSnapshot.stopped
     private var snapshotWaiters: [(to: sockaddr_in, req: BridgeControl.Request)] = []
+    /// Who has talked to the bridge this run (Home's "Apps using this node").
+    private var appLog = BridgeAppLog()
     /// Only the client contract (`status`, `resolve`): `hello`, `dial` and
     /// `linked` get no reply, as an unknown op would. The Mac tunnel opens
     /// the bridge this way: it carries no radio hop, so nothing on the Mac
@@ -228,6 +243,9 @@ public final class BridgeControlService: @unchecked Sendable {
         }
     }
 
+    /// `{"apps":[…]}`: who has talked to the bridge since the tunnel started.
+    public func appsJSON() -> Data { queue.sync { appLog.json() } }
+
     public func stop() {
         queue.async { [self] in
             source?.cancel(); source = nil; fd = -1
@@ -244,19 +262,20 @@ public final class BridgeControlService: @unchecked Sendable {
             }
             guard n > 0 else { return }
             guard from.sin_addr.s_addr == inet_addr("127.0.0.1") else { continue }
-            guard let req = BridgeControl.parse(Data(buf[0..<n])) else { continue }
-            handle(req, from: from)
+            guard let (req, app) = BridgeControl.parseWithApp(Data(buf[0..<n])) else { continue }
+            handle(req, app: app, from: from)
         }
     }
 
     /// On `queue`.
-    private func handle(_ req: BridgeControl.Request, from: sockaddr_in) {
+    private func handle(_ req: BridgeControl.Request, app: String, from: sockaddr_in) {
         if contractOnly {
             switch req {
             case .status, .resolve, .badName: break
             case .hello, .dial, .dialRadio, .linked: return
             }
         }
+        appLog.record(app, now: Date())
         switch req {
         case .hello:
             let now = Date()
@@ -544,10 +563,14 @@ public struct BridgeClient {
 
     public var port: UInt16
     public var timeout: TimeInterval
+    /// Optional: the name (or bundle id) FIPS Node lists this app under on
+    /// its Home, "Apps using this node". Sent as `"app"` with every request.
+    public var app: String?
 
-    public init(port: UInt16 = BridgeControl.port, timeout: TimeInterval = 1) {
+    public init(port: UInt16 = BridgeControl.port, timeout: TimeInterval = 1, app: String? = nil) {
         self.port = port
         self.timeout = timeout
+        self.app = app
     }
 
     public func status() throws -> Status {
@@ -564,6 +587,11 @@ public struct BridgeClient {
     }
 
     func ask(_ text: String) throws -> Data {
+        var text = text
+        if let app, text.hasSuffix("}"),
+           let quoted = try? JSONSerialization.data(withJSONObject: app, options: .fragmentsAllowed) {
+            text = String(text.dropLast()) + #","app":"# + String(decoding: quoted, as: UTF8.self) + "}"
+        }
         let s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
         guard s >= 0 else { throw Failure.noReply }
         defer { close(s) }

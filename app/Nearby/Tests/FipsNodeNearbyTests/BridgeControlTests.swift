@@ -148,6 +148,26 @@ final class BridgeControlServiceTests: XCTestCase {
         XCTAssertNil(ask(c, #"{"v":1,"op":"dial","npub":"\#(peer)","port":2121}"#, port: 44240), "out of range: no answer, no dial")
         XCTAssertEqual(calls.connects.count, 1)
     }
+
+    /// Home's "Apps using this node": a hello that names its app is listed,
+    /// one that doesn't is the unnamed row, junk is never listed.
+    func testHelloListsTheApp() throws {
+        let svc = makeService(port: 44246, calls: Calls())
+        svc.start(); defer { svc.stop() }
+        Thread.sleep(forTimeInterval: 0.2)
+        let c = client(); defer { close(c) }
+        XCTAssertEqual(BridgeAppBook.parse(svc.appsJSON()), [])
+
+        let hello = try XCTUnwrap(ask(c, #"{"v":1,"op":"hello","app":"Nostr Vault"}"#, port: 44246))
+        XCTAssertEqual(hello["npub"] as? String, own, "the app field changes no answer")
+        XCTAssertNotNil(ask(c, #"{"v":1,"op":"hello"}"#, port: 44246))
+        XCTAssertNil(ask(c, #"{"v":9,"op":"hello","app":"junk"}"#, port: 44246))
+
+        _ = try BridgeClient(port: 44246, timeout: 2, app: "media.loge.\"dtc\"").ask(#"{"v":1,"op":"hello"}"#)
+
+        let apps = try XCTUnwrap(BridgeAppBook.parse(svc.appsJSON()))
+        XCTAssertEqual(Set(apps.map(\.name)), ["Nostr Vault", "", "media.loge.\"dtc\""], "BridgeClient names itself, quotes escaped")
+    }
 }
 
 extension BridgeControlServiceTests {

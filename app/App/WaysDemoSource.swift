@@ -2,6 +2,7 @@
 import Foundation
 import FipsNodeStatus
 import FipsNodeSettings
+import FipsNodeNearby
 
 /// `-waysDemo YES` (Debug only): a running node with one peer on every way,
 /// each with its paths, so the simulator (no tunnel) can show Home, Peers and
@@ -12,6 +13,11 @@ struct WaysDemoSource: StatusSource {
     }
 
     func control(_ command: String) async throws -> Data {
+        if command == BridgeAppBook.command {
+            // Two apps that named themselves and one that didn't.
+            let now = Date().timeIntervalSince1970
+            return Data(#"{"apps":[{"name":"Nostr Vault","first_seen":\#(now - 3 * 3600),"last_seen":\#(now - 4)},{"name":"media.loge.dtcevents","first_seen":\#(now - 26 * 3600),"last_seen":\#(now - 40 * 60)},{"name":"","first_seen":\#(now - 5 * 86400),"last_seen":\#(now - 2 * 86400)}]}"#.utf8)
+        }
         guard command == StatusSourceCommand.peers else { return Data("{}".utf8) }
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
         func path(_ type: String, _ inst: String, _ addr: String, _ state: String, _ active: Bool,

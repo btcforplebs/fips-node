@@ -69,7 +69,7 @@ final class AppModel {
     @ObservationIgnored private var pushTask: Task<Void, Never>?
 
     init() {
-        AdvancedMode.migrate() // one Advanced switch for settings, status and home
+        AdvancedMode.migrate() // the Advanced switch lives in Settings and Node, behind Home's gear
         // The npub picks this phone's public nodes (PublicBootstrap); the key
         // is made here if new, as ensureKey would a line later.
         let firstNpub = (try? NodeKeyStore(accessGroup: FipsNodeShared.keyAccessGroup).loadOrGenerate())
