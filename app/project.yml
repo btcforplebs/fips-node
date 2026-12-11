@@ -19,7 +19,7 @@ settings:
     DEVELOPMENT_TEAM: 525WQ48Y72
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "3"
+    CURRENT_PROJECT_VERSION: "6"
     GENERATE_INFOPLIST_FILE: YES
     ARCHS: arm64
     # Dev signing only. Device builds are signed by scripts/build.sh with the
