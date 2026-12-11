@@ -79,30 +79,31 @@ struct Page<Content: View>: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) { content }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .frame(maxWidth: 560)
-                .frame(maxWidth: .infinity)
-        }
-        .background(FipsNodeTheme.page.ignoresSafeArea())
-        .navigationBarBackButtonHidden()
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                HStack(spacing: 4) {
-                    Button { dismiss() } label: {
-                        Image(systemName: "arrow.left").font(.title3.weight(.medium))
-                            .frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("Back")
-                    Text(title).font(.title3.weight(.semibold)).foregroundStyle(FipsNodeTheme.textPrimary)
-                        .accessibilityAddTraits(.isHeader)
+        VStack(spacing: 0) {
+            // Android's top bar: back arrow, then the title. Drawn here, not
+            // as a toolbar item (iOS 26+ wraps those in glass and drops text).
+            HStack(spacing: 4) {
+                Button { dismiss() } label: {
+                    Image(systemName: "arrow.left").font(.title3.weight(.medium))
+                        .foregroundStyle(FipsNodeTheme.cyan)
+                        .frame(width: 44, height: 44)
                 }
+                .accessibilityLabel("Back")
+                Text(title).font(.title3.weight(.semibold)).foregroundStyle(FipsNodeTheme.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 4)
+            .frame(height: 56)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) { content }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .frame(maxWidth: 560)
+                    .frame(maxWidth: .infinity)
             }
         }
-        .toolbarBackground(FipsNodeTheme.page, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .navigationBarTitleDisplayMode(.inline)
+        .background(FipsNodeTheme.page.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
     }
 }
 

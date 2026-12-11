@@ -95,15 +95,15 @@ struct NodeHome: View {
             ScrollView {
                 VStack(spacing: 0) {
                     if let banner { Banner(text: banner).padding(.bottom, 12) }
-                    ZStack {
-                        MeshBackground(linked: node.running && node.linked > 0, centerY: 0.5)
-                            .frame(width: 420, height: 320)
-                            .animation(.easeInOut(duration: 0.6), value: node.running && node.linked > 0)
-                        PowerRing(on: node.shownOn, changing: node.changing, stopping: node.turningOff) { toggle() }
-                    }
-                    .frame(height: 264)
-                    .frame(maxWidth: .infinity)
-                    .clipped()
+                    PowerRing(on: node.shownOn, changing: node.changing, stopping: node.turningOff) { toggle() }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 264)
+                        // In the background so its fixed size never widens the column.
+                        .background {
+                            MeshBackground(linked: node.running && node.linked > 0, centerY: 0.5)
+                                .frame(width: 420, height: 320)
+                                .animation(.easeInOut(duration: 0.6), value: node.running && node.linked > 0)
+                        }
 
                     Text(title)
                         .font(.title2.weight(.semibold)).foregroundStyle(FipsNodeTheme.textPrimary)
