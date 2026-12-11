@@ -586,12 +586,20 @@ public struct BridgeClient {
         return r
     }
 
-    func ask(_ text: String) throws -> Data {
+    /// `text` with this client's `"app"` added, the name cut to
+    /// `BridgeAppLog.maxName` so the request stays under 512 bytes (Tron).
+    func named(_ text: String) -> String {
         var text = text
         if let app, text.hasSuffix("}"),
-           let quoted = try? JSONSerialization.data(withJSONObject: app, options: .fragmentsAllowed) {
+           let quoted = try? JSONSerialization.data(withJSONObject: String(app.prefix(BridgeAppLog.maxName)),
+                                                     options: .fragmentsAllowed) {
             text = String(text.dropLast()) + #","app":"# + String(decoding: quoted, as: UTF8.self) + "}"
         }
+        return text
+    }
+
+    func ask(_ text: String) throws -> Data {
+        let text = named(text)
         let s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
         guard s >= 0 else { throw Failure.noReply }
         defer { close(s) }

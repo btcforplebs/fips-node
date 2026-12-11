@@ -74,7 +74,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// Bridge port 127.0.0.1:4240 (app/Nearby BridgeControl): an app open on
     /// screen that carries the radio hop asks "who are you" and "dial this
     /// neighbour at my relay", so it links with no pasting and no backoff.
-    private lazy var bridge = BridgeControlService(node: NearbyNode(
+    /// A `let`, not lazy: handleAppMessage and the start callback both reach it (Tron).
+    private let bridge = BridgeControlService(node: NearbyNode(
         statusJSON: { FipsNodeStatusJSON().map { p in defer { FipsNodeFreeString(p) }; return Data(String(cString: p).utf8) } },
         control: { cmd, params, ms in
             var out: UnsafeMutablePointer<CChar>?

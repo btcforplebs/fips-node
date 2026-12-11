@@ -81,9 +81,15 @@ public enum BridgeAppBook {
         (try? JSONDecoder().decode(Reply.self, from: d))?.apps
     }
 
+    /// Rows not seen for this long leave the book.
+    public static let maxAge: TimeInterval = 30 * 86_400
+    /// A memory bound only, well above a run's 32: a burst of made-up names
+    /// can't push a real app out of the book (Tron); age does that.
+    public static let maxApps = 512
+
     /// One row per name: the earliest first-seen, the latest last-seen.
-    /// Newest first, at most `BridgeAppLog.maxApps`.
-    public static func merge(_ book: [BridgeApp], _ seen: [BridgeApp]) -> [BridgeApp] {
+    /// Newest first; rows quiet for `maxAge` dropped; at most `maxApps`.
+    public static func merge(_ book: [BridgeApp], _ seen: [BridgeApp], now: Date = Date()) -> [BridgeApp] {
         var by: [String: BridgeApp] = [:]
         for a in book + seen {
             if var b = by[a.name] {
@@ -94,7 +100,8 @@ public enum BridgeAppBook {
                 by[a.name] = a
             }
         }
-        return Array(sorted(Array(by.values)).prefix(BridgeAppLog.maxApps))
+        let fresh = by.values.filter { now.timeIntervalSince1970 - $0.lastSeen < maxAge }
+        return Array(sorted(fresh).prefix(maxApps))
     }
 
     static func sorted(_ a: [BridgeApp]) -> [BridgeApp] {

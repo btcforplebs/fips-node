@@ -26,7 +26,9 @@ enum TunnelSourceError: LocalizedError {
 @MainActor
 final class TunnelSource: StatusSource, FipsNodeEngine {
     private var manager: NETunnelProviderManager?
-    private var loaded = false
+    /// The one profile load: every caller awaits the same task, so a status
+    /// poll and turnOn at launch never see "no profile" and both make one (Tron).
+    private var loadTask: Task<Void, Never>?
     private var lastLogged: NEVPNStatus?
     /// The node YAML the next start uses.
     private let yaml: () -> String
@@ -102,8 +104,11 @@ final class TunnelSource: StatusSource, FipsNodeEngine {
     }
 
     private func loadIfNeeded() async {
-        guard !loaded else { return }
-        loaded = true
+        if loadTask == nil { loadTask = Task { await load() } }
+        await loadTask?.value
+    }
+
+    private func load() async {
         let all = (try? await NETunnelProviderManager.loadAllFromPreferences()) ?? []
         let ours = all.filter { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == FipsNodeShared.tunnelBundle }
         // Two launches racing their first save can each make a profile; iOS
