@@ -101,6 +101,11 @@ char *FipsNodeNpub(const char *nsec);
 // known before the node starts.
 char *FipsNodeAddress(const char *nsec);
 
+// A DNS server's mesh address (fd...) for its npub, NULL if it is not one.
+// With the node running, its key is taught to the node first, so the first
+// query to the server finds a route. May block up to 0.5 s.
+char *FipsNodeDnsOverrideServer(const char *npub);
+
 // Check a config the way FipsNodeStart would, without starting anything.
 // 0, or -1 and *error_out set to a message for the user.
 int32_t FipsNodeValidateConfig(const char *config_yaml, char **error_out);

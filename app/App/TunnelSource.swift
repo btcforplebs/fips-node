@@ -114,7 +114,8 @@ final class TunnelSource: StatusSource, FipsNodeEngine {
         proto.providerBundleIdentifier = FipsNodeShared.tunnelBundle
         proto.serverAddress = "FIPS mesh"
         let y = yaml()
-        proto.providerConfiguration = [FipsNodeShared.yamlKey: y, FipsNodeShared.inboundKey: InboundPeers.npubs(y)]
+        proto.providerConfiguration = [FipsNodeShared.yamlKey: y, FipsNodeShared.inboundKey: InboundPeers.npubs(y),
+                                       DnsOverride.key: DnsOverride.saved()]
         m.protocolConfiguration = proto
         m.localizedDescription = "FIPS Node (beta)"
     }

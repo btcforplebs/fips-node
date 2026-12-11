@@ -119,7 +119,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let st = Self.statusDict()
             let address = st["address"] as? String ?? "fd00::1"
             let mtu = TunnelNetworkSettings.mtu
-            let settings = TunnelNetworkSettings.make(status: st, dns: true)
+            let settings = TunnelNetworkSettings.make(status: st, dns: true, dnsOverride: Self.dnsOverride(conf))
             self.setTunnelNetworkSettings(settings) { err in
                 if let err {
                     FipsNodeStop()
@@ -139,6 +139,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         log.error("\(msg, privacy: .public)")
         LogRing.shared.append(msg)
         done(NSError(domain: "fipsnode", code: 1, userInfo: [NSLocalizedDescriptionKey: msg]))
+    }
+
+    /// The DNS override servers the app set ([DnsOverride]) as mesh addresses, each key
+    /// taught to the node first; `nil` when none is set.
+    static func dnsOverride(_ conf: [String: Any]) -> [String]? {
+        guard let npubs = conf[DnsOverride.key] as? [String], !npubs.isEmpty else { return nil }
+        return npubs.compactMap { npub in
+            guard let p = FipsNodeDnsOverrideServer(npub) else { return nil }
+            defer { FipsNodeFreeString(p) }
+            return String(cString: p)
+        }
     }
 
     static func statusDict() -> [String: Any] {
