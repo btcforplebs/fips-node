@@ -75,12 +75,11 @@ final class TunnelSource: StatusSource, FipsNodeEngine {
 
     // MARK: Config
 
-    /// Push a new YAML into the saved profile (applies at the next start).
+    /// Bring the saved YAML into the profile and, if the tunnel is up, restart
+    /// it on that YAML (ConfigSync). Called on every saved edit and at launch,
+    /// where a starter upgrade may have changed the YAML under a running tunnel.
     func configChanged() async {
-        await loadIfNeeded()
-        guard let m = manager else { return } // no profile yet: the first start writes it
-        configure(m)
-        try? await m.saveToPreferences()
+        await ConfigSync.apply(yaml(), to: self)
     }
 
     /// Stop and start again, for a new node key.
@@ -206,5 +205,32 @@ final class TunnelSource: StatusSource, FipsNodeEngine {
             throw TunnelSourceError.reply(e.error)
         }
         return data
+    }
+}
+
+extension TunnelSource: ConfigTarget {
+    func profileYAML() async -> String? {
+        await loadIfNeeded()
+        guard let m = manager else { return nil } // no profile yet: the first start writes it
+        return (m.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?[FipsNodeShared.yamlKey] as? String ?? ""
+    }
+
+    func tunnelRunning() async -> Bool {
+        await loadIfNeeded()
+        switch manager?.connection.status {
+        case .connected, .connecting, .reasserting: return true
+        default: return false
+        }
+    }
+
+    func saveProfile(_ yaml: String) async {
+        guard let m = manager else { return }
+        configure(m) // reads yaml(), the same saved YAML
+        try? await m.saveToPreferences()
+    }
+
+    func restartTunnel() async {
+        try? await turnOff()
+        try? await turnOn()
     }
 }

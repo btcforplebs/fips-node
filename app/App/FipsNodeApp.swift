@@ -72,6 +72,9 @@ final class AppModel {
         savedYAML = start
         configProblem = ConfigRules.problem(start)
         source = TunnelSource(yaml: { [weak self] in self?.savedYAML ?? NodeConfig.starterYAML })
+        // A starter upgrade above (v4 to v5) changed the YAML under a tunnel
+        // that may already be running from the old profile: hand it over now.
+        if configProblem == nil { Task { [source] in await source?.configChanged() } }
         nearby = NearbyModel(send: { [source] msg in
             guard let source else { throw TunnelSourceError.notConnected }
             return try await source.sendRaw(msg)

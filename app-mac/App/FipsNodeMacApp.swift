@@ -70,6 +70,8 @@ final class MacAppModel {
         savedYAML = start
         configProblem = MacConfigRules.problem(start)
         source = TunnelSource(yaml: { [weak self] in self?.savedYAML ?? start })
+        // The profile may hold an older YAML than the one saved: hand it over.
+        if configProblem == nil { Task { [source] in await source?.configChanged() } }
         ensureKey()
         Task { await self.pollRunning() }
         // Dev: `-autostart YES` turns FIPS on at launch, like the switch.

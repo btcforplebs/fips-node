@@ -31,7 +31,7 @@ targets:
     platform: macOS
     # InboundPeers (+ the PublicBootstrap list it reads) and InboundYAML are
     # the iOS app's, shared so both apps trust the same peers.
-    sources: [App, Shared, ../app/App/InboundPeers.swift, ../app/App/PublicBootstrap.swift, ../app/Shared/InboundYAML.swift]
+    sources: [App, Shared, ../app/App/InboundPeers.swift, ../app/App/PublicBootstrap.swift, ../app/App/ConfigSync.swift, ../app/Shared/InboundYAML.swift]
     dependencies:
       - target: FipsNodeMacTunnel
       - package: FipsNodeStatus
@@ -74,7 +74,7 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources: [Tests, App/MenuBarText.swift, App/FipsMark.swift, App/MacTunnelProvider.swift, Shared,
-              ../app/App/InboundPeers.swift, ../app/App/PublicBootstrap.swift, ../app/Shared/InboundYAML.swift]
+              ../app/App/InboundPeers.swift, ../app/App/PublicBootstrap.swift, ../app/App/ConfigSync.swift, ../app/Shared/InboundYAML.swift]
     dependencies:
       - package: FipsNodeSettings
       - package: Yams
