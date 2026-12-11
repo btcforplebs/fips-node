@@ -187,3 +187,17 @@ struct SubItem: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+/// Swipe back on the pushed pages, which hide the system bar for Android's
+/// own (Tron L1): a hidden bar turns the pop gesture off. Only with more than
+/// one screen stacked, so the root never swipes.
+extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
+    override open func viewDidLoad() {
+        super.viewDidLoad()
+        interactivePopGestureRecognizer?.delegate = self
+    }
+
+    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        viewControllers.count > 1
+    }
+}

@@ -181,6 +181,11 @@ struct NodeHome: View {
             }
         }
         .onChange(of: advancedOn) { _, on in if !on { showingAdvanced = false } }
+        // Started outside the ring (iOS Settings, on-demand): the cards have
+        // nothing left to ask first, so ask Local Network now (Tron L3).
+        .onChange(of: node.running) { _, running in
+            if running, !setupDone { setupDone = true; app.nearby.askPermissionIfLANOn() }
+        }
         .onAppear {
             node.start()
             openForStills()

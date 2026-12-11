@@ -74,6 +74,12 @@ final class AppModel {
         // is made here if new, as ensureKey would a line later.
         let firstNpub = (try? NodeKeyStore(accessGroup: FipsNodeShared.keyAccessGroup).loadOrGenerate())
             .flatMap(AppModel.npub(for:))
+        // An install from before the setup cards already has a config (and
+        // its VPN and Local Network answers): no cards on its first tap (Tron L2).
+        let d = UserDefaults.standard
+        if d.object(forKey: SetupStep.doneKey) == nil, d.object(forKey: NodeConfig.defaultsKey) != nil {
+            d.set(true, forKey: SetupStep.doneKey)
+        }
         let start = NodeConfig.loadOrCreate(npub: firstNpub)
         yaml = start
         savedYAML = start
