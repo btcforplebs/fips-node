@@ -8,6 +8,7 @@ import FipsNodeSettings
 /// (PeerLink); nothing is fetched or posted. The app's own copy of the
 /// settings package's Scan or Paste sheet (internal there), on the new pages'
 /// look.
+// Mirrors Tory's internal AddPeerByLinkSheet (fips-node-settings-tory); merge the two later.
 struct LinkDeviceSheet: View {
     let store: ConfigStore
     @Environment(\.dismiss) private var dismiss
