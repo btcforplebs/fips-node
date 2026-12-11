@@ -253,6 +253,9 @@ struct AdvancedTabs: View {
             }
             .tabItem { Label("Key", systemImage: "key") }
             .tag("key")
+            DnsOverrideView(restart: { [source = app.source] in await source?.restartIfRunning() })
+                .tabItem { Label("DNS", systemImage: "server.rack") }
+                .tag("dns")
         }
     }
 }

@@ -178,6 +178,8 @@ pub struct FipsNode {
     /// Before the node's threads, so it stops first (see `shutdown`).
     resolver: Option<dns::Resolver>,
     dns_serving: bool,
+    /// The engine's `.fips` responder, for warming DNS servers ([`FipsNode::dns_override_server`]).
+    responder: Option<std::net::SocketAddr>,
     started: Instant,
     to_mesh: fips::ipv6tun::tun::TunOutboundTx,
     control: node::NodeControl,
@@ -270,6 +272,7 @@ impl FipsNode {
             mtu,
             resolver,
             dns_serving,
+            responder,
             started: Instant::now(),
             to_mesh,
             control,
@@ -293,6 +296,12 @@ impl FipsNode {
 
     pub fn mtu(&self) -> usize {
         self.mtu
+    }
+
+    /// A DNS server's mesh address, with its key taught to this node
+    /// ([`dns::dns_override_server`]). `None` if `npub` is not one.
+    pub fn dns_override_server(&self, npub: &str) -> Option<Ipv6Addr> {
+        dns::dns_override_server(npub, self.responder)
     }
 
     /// Hand one IPv6 packet from the phone to the node. Never blocks: a full

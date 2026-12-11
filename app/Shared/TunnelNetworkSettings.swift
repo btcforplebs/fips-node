@@ -12,7 +12,12 @@ enum TunnelNetworkSettings {
 
     /// `dns`: answer .fips names in the tunnel (iOS and Mac). Only when the
     /// node serves them (`dns_server` in its status, absent with `dns.enabled: false`).
-    static func make(status st: [String: Any], dns: Bool) -> NEPacketTunnelNetworkSettings {
+    ///
+    /// `dnsOverride`: the DNS servers' mesh addresses ([DnsOverride]), `nil` when
+    /// none is set. Set, they are the only DNS servers, for every domain, so
+    /// nothing is asked of the network's resolvers; none valid leaves only
+    /// the node's own resolver, which answers nothing but `.fips`.
+    static func make(status st: [String: Any], dns: Bool, dnsOverride: [String]? = nil) -> NEPacketTunnelNetworkSettings {
         let address = st["address"] as? String ?? "fd00::1"
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
         let v6 = NEIPv6Settings(addresses: [address], networkPrefixLengths: [128])
@@ -21,7 +26,11 @@ enum TunnelNetworkSettings {
         settings.mtu = NSNumber(value: mtu)
         // .fips names (Tidy, tidy/dns 6bd4b57): the node answers DNS for
         // the "fips" domain only, inside the tunnel; absent when dns is off.
-        if dns, let server = st["dns_server"] as? String {
+        if let servers = dnsOverride {
+            let dns = NEDNSSettings(servers: servers.isEmpty ? [st["dns_server"] as? String ?? "fd00::53"] : servers)
+            dns.matchDomains = [""]
+            settings.dnsSettings = dns
+        } else if dns, let server = st["dns_server"] as? String {
             let dns = NEDNSSettings(servers: [server])
             dns.matchDomains = ["fips"]
             dns.matchDomainsNoSearch = true

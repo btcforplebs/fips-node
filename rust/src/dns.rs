@@ -264,6 +264,39 @@ fn ask(sock: &UdpSocket, payload: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
+/// A DNS server, by npub: a resolver on the mesh the tunnel hands iOS as its
+/// only DNS server when the user picks one (`TunnelNetworkSettings`). Its
+/// mesh address, after asking the responder for `<npub>.fips` so the node
+/// holds the server's key before the first query reaches for it: an `fd…`
+/// address alone is a hash, and a server two hops away would get "no route".
+/// `None` if `npub` is not one; the warm-up is best effort.
+pub fn dns_override_server(npub: &str, responder: Option<SocketAddr>) -> Option<Ipv6Addr> {
+    let npub = npub.trim();
+    let address = fips::fips_core::identity::PeerIdentity::from_npub(npub).ok()?.address().to_ipv6();
+    let sock = responder.and_then(dial_addr).and_then(|addr| {
+        let bind: SocketAddr = if addr.is_ipv6() { "[::1]:0" } else { "127.0.0.1:0" }.parse().ok()?;
+        let sock = UdpSocket::bind(bind).ok()?;
+        sock.connect(addr).ok()?;
+        sock.set_read_timeout(Some(ANSWER_WAIT)).ok()?;
+        Some(sock)
+    });
+    if let Some(sock) = sock {
+        let _ = ask(&sock, &aaaa_query(&format!("{npub}.fips")));
+    }
+    Some(address)
+}
+
+/// A one-question AAAA query for `name`, recursion desired.
+fn aaaa_query(name: &str) -> Vec<u8> {
+    let mut q = vec![0xf1, 0x95, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+    for label in name.split('.').filter(|l| !l.is_empty()) {
+        q.push(label.len().min(63) as u8);
+        q.extend_from_slice(&label.as_bytes()[..label.len().min(63)]);
+    }
+    q.extend_from_slice(&[0, 0, 28, 0, 1]);
+    q
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,5 +490,37 @@ mod tests {
         assert!(seen <= 10);
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(rx.try_iter().count(), 0, "a callback ran after drop returned");
+    }
+
+    const SERVER: &str = "npub16d6rurpcv3f6800vzpkvqq94culd3ft7pvg6nu48luw2h06a3ghqltrc8x";
+
+    #[test]
+    fn a_dns_override_server_is_its_npubs_mesh_address() {
+        let want = fips::fips_core::identity::PeerIdentity::from_npub(SERVER).unwrap().address().to_ipv6();
+        assert_eq!(dns_override_server(&format!(" {SERVER} "), None), Some(want));
+        assert_eq!(want.octets()[0], 0xfd, "a server must be on the mesh, inside the tunnel's route");
+        assert_eq!(dns_override_server("npub1notakey", None), None);
+        assert_eq!(dns_override_server("fd00::53", None), None);
+    }
+
+    /// The warm-up asks the responder for the server's own `.fips` name, which
+    /// is what puts the server's key in the node's identity cache.
+    #[test]
+    fn a_dns_override_server_is_warmed_through_the_responder() {
+        let responder = UdpSocket::bind("[::1]:0").unwrap();
+        responder.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let addr = responder.local_addr().unwrap();
+        let asked = std::thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            let (n, from) = responder.recv_from(&mut buf).unwrap();
+            let _ = responder.send_to(&buf[..n], from);
+            buf[..n].to_vec()
+        });
+        assert!(dns_override_server(SERVER, Some(addr)).is_some());
+        let q = asked.join().unwrap();
+        let mut name = vec![63u8];
+        name.extend_from_slice(SERVER.as_bytes());
+        name.extend_from_slice(&[4, b'f', b'i', b'p', b's', 0, 0, 28]);
+        assert_eq!(&q[12..12 + name.len()], &name[..], "asked for <npub>.fips AAAA");
     }
 }

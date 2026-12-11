@@ -242,6 +242,20 @@ pub extern "C" fn FipsNodeAddress(nsec: *const c_char) -> *mut c_char {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn FipsNodeDnsOverrideServer(npub: *const c_char) -> *mut c_char {
+    let Some(npub) = arg(npub) else { return std::ptr::null_mut() };
+    guarded(None, move || {
+        let node = NODE.read().unwrap_or_else(|e| e.into_inner());
+        match node.as_ref() {
+            Some(node) => node.dns_override_server(&npub),
+            None => crate::dns::dns_override_server(&npub, None),
+        }
+        .map(|a| a.to_string())
+    })
+    .map_or(std::ptr::null_mut(), out)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn FipsNodeValidateConfig(config_yaml: *const c_char, error_out: *mut *mut c_char) -> i32 {
     let yaml = Zeroizing::new(arg(config_yaml).unwrap_or_default());
     guarded(FIPSNODE_ERR_INTERNAL, move || match crate::config::parse(&yaml) {
