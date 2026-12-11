@@ -194,11 +194,13 @@ struct WaysToConnectView: View {
             List {
                 Section {
                     row(.lan, on: nearby.lan, toggle: Binding(get: { nearby.lan }, set: { nearby.setLAN($0) }))
+                    if let b = blocker(.lan) { LaneBlockerCard(blocker: b) }
                     NavigationLink {
                         BluetoothView(model: bluetooth, inStack: true)
                     } label: {
                         row(.bluetooth, on: bluetooth.on, toggle: $bluetooth.on)
                     }
+                    if let b = blocker(.bluetooth) { LaneBlockerCard(blocker: b) }
                 } header: { Text("Nearby") } footer: {
                     Text(NearbyReply.caption + " A switch starts and stops that radio only; the node keeps running.")
                 }
@@ -214,8 +216,20 @@ struct WaysToConnectView: View {
             .background(FipsNodeTheme.page)
             .navigationTitle("Ways to connect")
         }
-        .onAppear { model.start(); nearby.startPolling() }
+        .onAppear { model.start(); nearby.startPolling(); nearby.askPermissionIfLANOn() }
         .onDisappear { model.stop(); nearby.stopPolling() }
+    }
+
+    /// What is stopping a nearby lane whose switch is on (LaneBlocker.swift).
+    private func blocker(_ way: Way) -> LaneBlocker? {
+        #if DEBUG
+        if let d = LaneBlocker.demo.first(where: { $0.way == way }) { return d }
+        #endif
+        switch way {
+        case .lan: return LaneBlocker.lan(on: nearby.lan, localNetworkDenied: nearby.localNetworkDenied)
+        case .bluetooth: return LaneBlocker.bluetooth(on: bluetooth.on, state: bluetooth.status.bluetooth)
+        default: return nil
+        }
     }
 
     private func row(_ way: Way, on: Bool, toggle: Binding<Bool>?) -> some View {

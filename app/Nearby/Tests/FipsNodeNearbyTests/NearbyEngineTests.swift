@@ -194,3 +194,27 @@ final class NearbyModelTests: XCTestCase {
         XCTAssertFalse(m.lan)
     }
 }
+
+#if canImport(SwiftUI)
+import Network
+
+/// Local Network denied, read from the app's own Bonjour browse state.
+final class LocalNetworkDeniedTests: XCTestCase {
+    func testPolicyDeniedIsDenied() {
+        let e = NWError.dns(NearbyPermission.policyDenied)
+        XCTAssertEqual(NearbyPermission.denied(.waiting(e)), true)
+        XCTAssertEqual(NearbyPermission.denied(.failed(e)), true)
+    }
+
+    func testRunningBrowseIsAllowed() {
+        XCTAssertEqual(NearbyPermission.denied(.ready), false)
+    }
+
+    func testOtherStatesSayNothing() {
+        XCTAssertNil(NearbyPermission.denied(.setup))
+        XCTAssertNil(NearbyPermission.denied(.cancelled), "the 5 s cancel")
+        XCTAssertNil(NearbyPermission.denied(.waiting(.dns(-65563))), "a DNS error that isn't privacy")
+        XCTAssertNil(NearbyPermission.denied(.failed(.posix(.ENETDOWN))))
+    }
+}
+#endif

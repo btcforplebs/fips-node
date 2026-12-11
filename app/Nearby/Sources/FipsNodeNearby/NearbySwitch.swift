@@ -24,26 +24,36 @@ public final class NearbyModel {
     public var enabled: Bool { reply.enabled }
     public var lan: Bool { reply.lan }
 
+    /// iOS refused this app the local network (Settings > FIPS Node > Local
+    /// Network is off), so the LAN lane finds nobody. Read from the app's own
+    /// Bonjour browse; the tunnel's browse is refused the same way.
+    public private(set) var localNetworkDenied = false
+
+    private func askPermission() {
+        NearbyPermission.ask { [weak self] denied in self?.localNetworkDenied = denied }
+    }
+
     /// The LAN lane's switch. Turning it on asks for Local Network in the app
     /// (the tunnel can't show the prompt).
     public func setLAN(_ on: Bool) {
         defaults.set(on, forKey: NearbyService.lanKey)
         reply.lan = on
-        if on { NearbyPermission.ask() }
+        if on { askPermission() }
         Task { await ask(NearbyRequest(lan: on)) }
     }
 
     /// With the LAN on by default, the Local Network prompt has to come from
     /// the app once, or the tunnel's browse is refused without a word. Call at
-    /// launch.
+    /// launch, and again where `localNetworkDenied` is shown (it can change in
+    /// Settings while the app is away).
     public func askPermissionIfLANOn() {
-        if NearbyService.lanEnabled(defaults) { NearbyPermission.ask() }
+        if NearbyService.lanEnabled(defaults) { askPermission() }
     }
 
     public func setEnabled(_ on: Bool) {
         defaults.set(on, forKey: NearbyService.enabledKey)
         reply.enabled = on
-        if on { NearbyPermission.ask() }
+        if on { askPermission() }
         Task { await ask(NearbyRequest(set: on)) }
     }
 
@@ -159,17 +169,40 @@ public struct NearbyLANSwitch: View {
 @MainActor
 enum NearbyPermission {
     private static var browser: NWBrowser?
+    private static var onDenied: ((Bool) -> Void)?
 
-    static func ask() {
+    /// `denied` hears true when iOS refuses the browse for privacy, false
+    /// once it runs; a browse cut short by the 5 s cancel says nothing.
+    static func ask(_ denied: ((Bool) -> Void)? = nil) {
+        if let denied { onDenied = denied }
         guard browser == nil else { return }
         let p = NWParameters.udp
         p.includePeerToPeer = true
         let b = NWBrowser(for: .bonjour(type: NearbyAdvert.serviceType, domain: NearbyAdvert.domain), using: p)
+        b.stateUpdateHandler = { state in
+            guard let d = Self.denied(state) else { return }
+            MainActor.assumeIsolated { onDenied?(d) }
+        }
         b.start(queue: .main)
         browser = b
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
             browser?.cancel()
             browser = nil
+        }
+    }
+
+    /// kDNSServiceErr_PolicyDenied: the Local Network privacy refusal.
+    static let policyDenied: Int32 = -65570
+
+    /// What a browse state says about Local Network: true = denied,
+    /// false = allowed (it runs), nil = nothing yet.
+    nonisolated static func denied(_ state: NWBrowser.State) -> Bool? {
+        switch state {
+        case .ready: return false
+        case .waiting(let e), .failed(let e):
+            if case .dns(let code) = e, code == policyDenied { return true }
+            return nil
+        default: return nil
         }
     }
 }
