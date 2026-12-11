@@ -16,6 +16,17 @@ keys. Its mesh key is its own, made on first launch.
 
 This is a local repository with no remote, because pushing would publish it.
 
+## Join the beta (iPhone / iPad)
+
+The external TestFlight beta is live: build 0.1.0 (5), approved by Beta App
+Review on 2026-12-11.
+
+1. Install Apple's TestFlight app from the App Store.
+2. Open the invite link on the iPhone or iPad (invite link: ask Logen) and tap
+   Accept, then Install.
+3. Open FIPS Node, turn on the switch and allow the VPN prompt. Bluetooth to
+   Android phones is off by default; turn it on under Advanced > Bluetooth.
+
 <p>
   <img src="docs/screenshots/home.png" width="200" alt="Home: power switch, FIPS Off, Link a Device, Peers, Advanced switch">
   <img src="docs/screenshots/peers.png" width="200" alt="Peers: the public btcforplebs node, Scan or Paste, Add by Hand">
