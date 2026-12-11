@@ -112,9 +112,9 @@ The Rust toolchain is pinned in `rust-toolchain.toml` (1.94.1).
 ## The engine: upstream master plus our PR branches
 
 The engine is **btcforplebs/fips `combined` at
-`e52606d308ee88935ecd0225ef89f57469abedc1`**, which `engine/PIN` records.
+`ec7b42451d81b39899f50db443b11ebe8522e5e6`**, which `engine/PIN` records.
 `combined` is upstream jmcorgan/fips master
-(`62a10e769c3d324e35303c96748e0209f7d1bafe`, 2026-12-08, 0.6.0-dev) with each of our upstream PR branches
+(`6e44e88b7f89cceea36f8c02e9b4d1baa1882801`, 2026-12-10, 0.6.0-dev) with each of our upstream PR branches
 merged in, so the app builds the exact code we have offered upstream and
 nothing else. `tests/lock.rs` fails if engine/src is not exactly PIN, or if
 this README names a different commit.
@@ -123,10 +123,11 @@ this README names a different commit.
 |---|---|---|---|
 | `master-ios-app-owned-tun-pr` | #221 | iOS as an embedded build target: `ipv6tun/tun.rs` gives iOS Android's app-owned TUN stubs, plus an `ios-check` CI job and an iOS row in the README | Upstream master does not build for `aarch64-apple-ios` without it |
 | `master-embedded-control-pr` | #222 | `Node::enable_embedded_control()`: an in-process control handle | An extension cannot bind the control socket; `show_*` and `connect` go through this |
-| `master-macos-test-imports` | #223 | Gates two Linux-only test imports | `cargo clippy --all-targets -D warnings` fails on any Mac without it |
 
-Each branch sits directly on upstream master; none needs another. #222 and #223
-are ready for review (Logen, 12-09); #221 stays a draft until he says otherwise.
+Each branch sits directly on upstream master; none needs another. #222 is
+ready for review (Logen, 12-09); #221 stays a draft until he says otherwise.
+#223 (two Linux-only test imports) landed upstream as 6e44e88b7 on 2026-12-10,
+so its branch left `combined`.
 
 To follow upstream master (daily): in a btcforplebs/fips checkout, rebase
 each branch above on the new upstream master and force-push it, then rebuild
