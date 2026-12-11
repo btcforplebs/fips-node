@@ -28,7 +28,11 @@ enum SetupStep: Equatable {
         case .localNetwork:
             return "To find FIPS phones and computers on the same Wi-Fi or hotspot, with no internet. FIPS doesn't use it to find out where you are."
         case .vpn:
+            #if os(macOS)
+            return "macOS asks to add FIPS as a VPN. It carries only mesh addresses (fd00::/8); the rest of your traffic goes the usual way."
+            #else
             return "iOS asks to add FIPS as a VPN. It carries only mesh addresses (fd00::/8); the rest of your traffic goes the usual way."
+            #endif
         }
     }
 
@@ -81,6 +85,7 @@ struct SetupCard: View {
                 Button("Not now", action: onSkip)
                     .foregroundStyle(FipsNodeTheme.textSecondary)
                     .frame(maxWidth: .infinity, minHeight: 44)
+                    .macPlainButton()
                     .accessibilityIdentifier("setupSkip")
             }
             .padding(22)

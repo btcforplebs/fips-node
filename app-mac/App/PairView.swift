@@ -3,63 +3,75 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import FipsNodeSettings
 
-/// "Link your iPhone": the QR the phone's FIPS Node scans in Advanced ->
-/// Add peer. It holds the Mac's npub and its LAN address(es) with the node's
-/// UDP port, and nothing else. It is shown here only; it never goes to a relay.
+/// "Link your iPhone": the QR the phone's FIPS Node scans with Link a Device
+/// on its Home. It holds the Mac's npub and its LAN address(es) with the
+/// node's UDP port, and nothing else. It is shown here only; it never goes to
+/// a relay. A page opened from Home (and from the menu bar's Show QR).
 struct PairView: View {
     let npub: String?
     let port: Int?
     let running: Bool
-    @State private var hosts = LANAddresses.current()
+    var back: () -> Void = {}
+    /// Fixed for stills; nil reads this Mac's (and its name).
+    var fixedHosts: [String]?
+    var fixedName: String?
+    @State private var liveHosts = LANAddresses.current()
+    @State private var copied = false
     private let timer = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
+
+    private var hosts: [String] { fixedHosts ?? liveHosts }
 
     private var link: String? {
         guard let npub, let port else { return nil }
-        return PairLink.make(npub: npub, port: port, hosts: hosts, name: Host.current().localizedName)
+        return PairLink.make(npub: npub, port: port, hosts: hosts, name: fixedName ?? Host.current().localizedName)
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                FipsWordmark().frame(height: 28)
-                Text("Link your iPhone").font(.title2.bold())
-                Text("On the iPhone, open FIPS Node, turn on Advanced, then Add peer and scan this code. Both need to be on the same Wi-Fi.")
-                    .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: 420)
-                if let link, let img = QR.image(link) {
+        Page("Link your iPhone", back: back) {
+            if let link, let img = QR.image(link) {
+                Panel {
+                    Quiet("On the iPhone, open FIPS Node, tap Link a Device and scan this code. Both need to be on the same Wi-Fi.")
                     Image(decorative: img, scale: 1).interpolation(.none).resizable()
-                        .frame(width: 260, height: 260).padding(14)
+                        .frame(width: 240, height: 240).padding(14)
                         .background(.white, in: RoundedRectangle(cornerRadius: 14))
-                    VStack(alignment: .leading, spacing: 6) {
-                        row("Node", npub.map { String($0.prefix(14)) + "…" + String($0.suffix(6)) } ?? "")
-                        row("On this Wi-Fi", hosts.isEmpty ? "No Wi-Fi or Ethernet address" : hosts.map { "\($0):\(port ?? 0)" }.joined(separator: ", "))
-                        row("FIPS", running ? "On" : "Off: turn it on in Node so the phone can link")
-                    }
-                    .font(.callout).padding(12).frame(maxWidth: 460, alignment: .leading)
-                    .background(FipsNodeTheme.panel, in: RoundedRectangle(cornerRadius: 10))
-                    Button("Copy link") {
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                    Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(link, forType: .string)
+                        copied = true
+                        Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
+                    } label: {
+                        Label(copied ? "Copied" : "Copy link", systemImage: copied ? "checkmark" : "doc.on.doc")
                     }
-                    Text("This code stays on your screen. Your home address is never posted on relays.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else {
-                    Text(npub == nil ? "Making the node key…" : "Set a fixed UDP port in Settings.")
-                        .foregroundStyle(.secondary)
+                    .buttonStyle(FilledButtonStyle())
+                }
+                Panel("In the code") {
+                    row("Node", npub.map(NodeFormat.short) ?? "")
+                    row("On this Wi-Fi", hosts.isEmpty ? "No Wi-Fi or Ethernet address" : hosts.map { "\($0):\(port ?? 0)" }.joined(separator: ", "))
+                    row("FIPS", running ? "On" : "Off: turn it on from Home so the phone can link")
+                }
+                Panel {
+                    Quiet("This code stays on your screen. Your home address is never posted on relays.")
+                }
+            } else {
+                Panel {
+                    Quiet(npub == nil ? "Making the node key…" : "Set a fixed UDP port under Advanced › Settings.")
                 }
             }
-            .padding(28).frame(maxWidth: .infinity)
         }
-        .background(FipsNodeTheme.page)
         .onReceive(timer) { _ in
+            guard fixedHosts == nil else { return }
             let now = LANAddresses.current()
-            if now != hosts { hosts = now }
+            if now != liveHosts { liveHosts = now }
         }
     }
 
     private func row(_ k: String, _ v: String) -> some View {
         HStack(alignment: .top) {
-            Text(k).foregroundStyle(.secondary).frame(width: 110, alignment: .leading)
-            Text(v).textSelection(.enabled)
+            Text(k).font(.footnote).foregroundStyle(FipsNodeTheme.textSecondary).frame(width: 110, alignment: .leading)
+            Text(v).font(.footnote).foregroundStyle(FipsNodeTheme.textPrimary).textSelection(.enabled)
+            Spacer(minLength: 0)
         }
     }
 }
